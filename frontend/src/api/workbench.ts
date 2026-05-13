@@ -1,0 +1,65 @@
+import { http, unwrap } from './http'
+import axios from 'axios'
+import type { ExecutionLog, ModelProvider, PromptTemplate, Workflow, WorkflowDetail, WorkflowNode } from '../types'
+
+const authHttp = axios.create({ timeout: 15000 })
+
+export const api = {
+  login: (payload: any) => authHttp.post('/auth/login', payload).then(r => r.data.data),
+  register: (payload: any) => authHttp.post('/auth/register', payload).then(r => r.data.data),
+  me: () => unwrap<any>(http.get('/me')),
+  workflows: () => unwrap<Workflow[]>(http.get('/workflows')),
+  workflow: (id: number) => unwrap<WorkflowDetail>(http.get(`/workflows/${id}`)),
+  analyze: (payload: { original_requirement: string; model_provider_id: number }) => unwrap<WorkflowDetail>(http.post('/workflows/analyze', payload)),
+  deleteWorkflow: (id: number) => unwrap(http.delete(`/workflows/${id}`)),
+  runWorkflow: (id: number) => unwrap(http.post(`/workflows/${id}/run`)),
+  cancelWorkflow: (id: number) => unwrap<{ canceled: boolean }>(http.post(`/workflows/${id}/cancel`)),
+  exportWorkflow: (id: number, format = 'markdown') => http.get(`/workflows/${id}/export?format=${format}`, { responseType: 'text' }),
+  updateNode: (workflowId: number, nodeId: number, payload: Partial<WorkflowNode>) => unwrap<WorkflowNode>(http.put(`/workflows/${workflowId}/nodes/${nodeId}`, payload)),
+  updatePosition: (workflowId: number, nodeId: number, x: number, y: number) => unwrap(http.put(`/workflows/${workflowId}/nodes/${nodeId}/position`, { x_position: x, y_position: y })),
+  runNode: (workflowId: number, nodeId: number) => unwrap<WorkflowNode>(http.post(`/workflows/${workflowId}/nodes/${nodeId}/run`)),
+  skipNode: (workflowId: number, nodeId: number) => unwrap<WorkflowNode>(http.post(`/workflows/${workflowId}/nodes/${nodeId}/skip`)),
+  decomposeNode: (workflowId: number, nodeId: number) => unwrap<WorkflowNode[]>(http.post(`/workflows/${workflowId}/nodes/${nodeId}/decompose`)),
+  providers: () => unwrap<ModelProvider[]>(http.get('/model-providers')),
+  createProvider: (payload: any) => unwrap<ModelProvider>(http.post('/model-providers', payload)),
+  updateProvider: (id: number, payload: any) => unwrap<ModelProvider>(http.put(`/model-providers/${id}`, payload)),
+  deleteProvider: (id: number) => unwrap(http.delete(`/model-providers/${id}`)),
+  testProvider: (id: number) => unwrap(http.post(`/model-providers/${id}/test`)),
+  generateConfig: (id: number, tool: string) => unwrap<{ config: string }>(http.post(`/model-providers/${id}/generate-config`, { tool })),
+  logs: (workflowId?: number) => unwrap<ExecutionLog[]>(http.get('/execution-logs', { params: { workflow_id: workflowId || undefined } })),
+  templates: () => unwrap<PromptTemplate[]>(http.get('/prompt-templates')),
+  createTemplate: (payload: Partial<PromptTemplate>) => unwrap<PromptTemplate>(http.post('/prompt-templates', payload)),
+  updateTemplate: (id: number, payload: Partial<PromptTemplate>) => unwrap<PromptTemplate>(http.put(`/prompt-templates/${id}`, payload)),
+  deleteTemplate: (id: number) => unwrap(http.delete(`/prompt-templates/${id}`)),
+  estimateToken: (payload: { model?: string; messages: any[]; task_type?: string }) => unwrap<{ input_tokens: number; output_token_range: [number, number]; total_token_range: [number, number]; estimated_cost: number | null }>(http.post('/token/estimate', payload)),
+  artifacts: (workflowId?: number) => unwrap<any[]>(http.get('/artifacts', { params: { workflow_id: workflowId || undefined } })),
+  artifact: (id: number) => unwrap<any>(http.get(`/artifacts/${id}`)),
+  deleteArtifact: (id: number) => unwrap(http.delete(`/artifacts/${id}`)),
+  workflowTemplates: () => unwrap<any[]>(http.get('/templates')),
+  workflowTemplate: (id: number) => unwrap<any>(http.get(`/templates/${id}`)),
+  importTemplate: (id: number, demoMode = false) => unwrap<any>(http.post(`/templates/${id}/import`, { demo_mode: demoMode })),
+  saveAsTemplate: (workflowId: number) => unwrap<any>(http.post(`/workflows/${workflowId}/save-as-template`)),
+  deleteWorkflowTemplate: (id: number) => unwrap<any>(http.delete(`/templates/${id}`)),
+  adminStats: () => unwrap<any>(http.get('/admin/stats')),
+
+  // New Orchestrator & Context APIs
+  contexts: (workflowId: number) => unwrap<any[]>(http.get(`/workflows/${workflowId}/contexts`)),
+  saveContext: (workflowId: number, payload: any) => unwrap<any>(http.post(`/workflows/${workflowId}/contexts`, payload)),
+  updateContext: (workflowId: number, contextId: number, payload: any) => unwrap<any>(http.put(`/workflows/${workflowId}/contexts/${contextId}`, payload)),
+  lockContext: (workflowId: number, contextId: number) => unwrap<any>(http.post(`/workflows/${workflowId}/contexts/${contextId}/lock`)),
+  unlockContext: (workflowId: number, contextId: number, reason: string) => unwrap<any>(http.post(`/workflows/${workflowId}/contexts/${contextId}/unlock`, { reason })),
+  contracts: (workflowId: number) => unwrap<any[]>(http.get(`/workflows/${workflowId}/contracts`)),
+  checkContracts: (workflowId: number) => unwrap<any>(http.post(`/workflows/${workflowId}/contracts/check`)),
+  orchestratorPlan: (workflowId: number) => unwrap<any>(http.post(`/workflows/${workflowId}/orchestrator/plan`)),
+  orchestratorRunNode: (workflowId: number, nodeId: number) => unwrap<any>(http.post(`/workflows/${workflowId}/nodes/${nodeId}/orchestrator-run`)),
+  orchestratorDecisions: (workflowId: number) => unwrap<any[]>(http.get(`/workflows/${workflowId}/orchestrator-decisions`)),
+  agentState: (workflowId: number) => unwrap<any>(http.get(`/workflows/${workflowId}/agent-state`)),
+
+  // Progressive Disclosure APIs
+  minimalContext: (workflowId: number, nodeId: number) => unwrap<any>(http.post(`/workflows/${workflowId}/nodes/${nodeId}/context/minimal`)),
+  requestContext: (workflowId: number, nodeId: number, payload: any) => unwrap<any>(http.post(`/workflows/${workflowId}/nodes/${nodeId}/context/request`, payload)),
+  disclosureLogs: (workflowId: number, nodeId: number) => unwrap<any[]>(http.get(`/workflows/${workflowId}/nodes/${nodeId}/context/disclosures`)),
+  contextRequests: (workflowId: number) => unwrap<any[]>(http.get(`/workflows/${workflowId}/context-requests`)),
+  approveRequest: (workflowId: number, requestId: number) => unwrap<any>(http.post(`/workflows/${workflowId}/context-requests/${requestId}/approve`)),
+  rejectRequest: (workflowId: number, requestId: number) => unwrap<any>(http.post(`/workflows/${workflowId}/context-requests/${requestId}/reject`)),
+}

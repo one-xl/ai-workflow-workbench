@@ -913,6 +913,8 @@ func (h *Handler) ExternalSuggestNextAction(c *gin.Context) {
 		qualityGateStatus = latestQG.Status
 	}
 
+	contractRisks := computeContractRisks(h, workflow.ID, nodes)
+
 	recommendedFocus := "workflow_completed"
 	summary := "All nodes are completed."
 	if len(failedNodes) > 0 {
@@ -942,7 +944,7 @@ func (h *Handler) ExternalSuggestNextAction(c *gin.Context) {
 		"next_available_nodes": nextAvailable,
 		"failed_nodes":        failedNodes,
 		"blocked_nodes":       blockedNodes,
-		"contract_risks":      []interface{}{},
+		"contract_risks":      contractRisks,
 		"quality_gate_status": qualityGateStatus,
 		"delivery_status":     workflow.DeliveryStatus,
 		"requires_user_confirmation": pendingCtxReqs > 0,
@@ -957,6 +959,107 @@ func allNodesCompletedOrSkipped(nodes []model.WorkflowNode) bool {
 		}
 	}
 	return len(nodes) > 0
+}
+
+func computeContractRisks(h *Handler, workflowID uint, nodes []model.WorkflowNode) []map[string]interface{} {
+	var risks []map[string]interface{}
+
+	for _, n := range nodes {
+		if n.ContractCheckStatus == "warning" || n.ContractCheckStatus == "failed" {
+			severity := "high"
+			if n.ContractCheckStatus == "warning" {
+				severity = "medium"
+			}
+			risk := map[string]interface{}{
+				"node_id":    n.ID,
+				"node_title": n.Title,
+				"risk_type":  "contract_check_" + n.ContractCheckStatus,
+				"severity":   severity,
+				"summary":    fmt.Sprintf("Node output has contract check status: %s", n.ContractCheckStatus),
+				"suggestion": "Review contract check result and fix the node output or request user confirmation.",
+			}
+			if n.ContractCheckResultJSON != "" {
+				var result map[string]interface{}
+				if err := json.Unmarshal([]byte(n.ContractCheckResultJSON), &result); err == nil {
+					if msg, ok := result["message"].(string); ok && msg != "" {
+						risk["summary"] = msg
+					}
+				}
+			}
+			risks = append(risks, risk)
+		}
+	}
+
+	var qgIssues []model.QualityGateIssue
+	h.Service.DB.Where("workflow_id = ? AND resolved = ?", workflowID, false).Find(&qgIssues)
+	for _, issue := range qgIssues {
+		cat := strings.ToLower(issue.Category)
+		if strings.Contains(cat, "contract") || strings.Contains(cat, "api_contract") || strings.Contains(cat, "schema") || strings.Contains(cat, "field_mismatch") {
+			risks = append(risks, map[string]interface{}{
+				"node_id":    nodeIDOrDefault(issue.NodeID),
+				"node_title": issue.Title,
+				"risk_type":  "quality_gate_" + issue.Category,
+				"severity":   issue.Severity,
+				"summary":    issue.Description,
+				"suggestion": "Fix the contract issue identified by the quality gate.",
+			})
+		}
+	}
+
+	for _, n := range nodes {
+		if n.OutputValidationStatus == "failed" {
+			risks = append(risks, map[string]interface{}{
+				"node_id":    n.ID,
+				"node_title": n.Title,
+				"risk_type":  "output_validation_failed",
+				"severity":   "high",
+				"summary":    "Node output validation has failed.",
+				"suggestion": "Review and fix the node output before proceeding.",
+			})
+		}
+	}
+
+	var contractLogs []model.ExecutionLog
+	h.Service.DB.Where("workflow_id = ? AND (error_message LIKE ? OR error_message LIKE ?)", workflowID, "%contract%", "%Contract%").
+		Order("created_at desc").Limit(5).Find(&contractLogs)
+	for _, log := range contractLogs {
+		if log.NodeID != nil {
+			var nodeTitle string
+			for _, n := range nodes {
+				if n.ID == *log.NodeID {
+					nodeTitle = n.Title
+					break
+				}
+			}
+			risks = append(risks, map[string]interface{}{
+				"node_id":    *log.NodeID,
+				"node_title": nodeTitle,
+				"risk_type":  "contract_error_in_log",
+				"severity":   "medium",
+				"summary":    truncateString(log.ErrorMessage, 200),
+				"suggestion": "Review the execution log for contract-related errors.",
+			})
+		}
+	}
+
+	if risks == nil {
+		return []map[string]interface{}{}
+	}
+	return risks
+}
+
+func nodeIDOrDefault(id *uint) uint {
+	if id != nil {
+		return *id
+	}
+	return 0
+}
+
+func truncateString(s string, maxLen int) string {
+	if len(s) <= maxLen {
+		return s
+	}
+	return s[:maxLen] + "..."
 }
 
 // --- External Quality Gate ---

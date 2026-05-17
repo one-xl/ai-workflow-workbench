@@ -53,7 +53,7 @@ ExternalEvent 上报新增字段支持：
 
 | 新增 Tool | Required Scope | 说明 |
 |-----------|---------------|------|
-| `suggest_next_action` | `read_state` | 获取下一步结构化建议 |
+| `suggest_next_action` | `read_nodes` | 获取下一步结构化建议（含 contract_risks） |
 | `get_node_detail` | `read_nodes` | 获取节点详情 |
 | `run_quality_gate` | `trigger_quality_gate` | 运行质量门禁 |
 | `get_quality_gate` | `read_state` | 获取最新质量门禁结果 |
@@ -80,11 +80,11 @@ MCP Server instructions 更新为通用 Agent 描述，不再写死 Codex。
 
 ### Verification
 
-- `backend go test ./...` — all packages pass.
-- `mcp-server go test ./...` — pass (15 tools).
-- `tools/external-agent-mock go test ./...` — pass (cached).
-- `frontend npm run build` — zero TypeScript errors, build succeeds.
-- VS Code 插件 — `npm run compile` 环境未安装 node_modules，无法验证（已知问题，沿用上次验证结果）。
+- `backend go test ./...` — all packages pass（含新增 handler 单元测试）。
+- `mcp-server go test ./...` — pass (15 tools)。
+- `tools/external-agent-mock go test ./...` — pass (cached)。
+- `frontend npm run build` — zero TypeScript errors, build succeeds。
+- VS Code 插件 `npm install && npm run compile` — 编译通过。
 
 ### Code Review 修复
 
@@ -94,9 +94,23 @@ Review 发现并修复了 3 个 bug：
 2. **BUG-2**: `ExternalEvent` 模型缺少 `Severity` 和 `ExecutorType` 数据库列。`saveExternalEventWithAgent` 接收这些参数但未持久化。已添加列定义（`severity` default:info, `executor_type`），GORM AutoMigrate 会自动迁移。
 3. **BUG-3**: MCP `report_external_event` tool 的 schema 和 handler 缺少 `agent_name`、`agent_source`、`executor_type`、`severity` 参数传递。已补充完整的 schema 定义和 handler 传递逻辑。
 
+### suggest_next_action.contract_risks 实现
+
+`contract_risks` 字段从空数组改为基于数据库状态的真实计算，数据来源：
+
+1. `WorkflowNode.contract_check_status = warning / failed` — 解析 `contract_check_result_json` 提取详情；
+2. `QualityGateIssue` 中 category 包含 `contract` / `api_contract` / `schema` / `field_mismatch` 的未解决问题；
+3. `WorkflowNode.output_validation_status = failed` 的节点；
+4. `ExecutionLog` 中 error_message 包含 `contract` 的记录。
+
+每条 risk 包含 `node_id`、`node_title`、`risk_type`、`severity`、`summary`、`suggestion`。不调用 LLM，纯数据库状态计算。新增 `external_control_test.go` 单元测试。
+
+### VS Code 插件编译验证
+
+`ide-plugins/vscode-workbench-companion` 执行 `npm install && npm run compile` 编译通过，关闭了此前 "tsc not available / node_modules missing" 的已知问题。
+
 ### 已知问题
 
-- `suggest_next_action` 是纯状态计算，不调用 LLM，复杂场景建议可能不够精细。
 - Quality Gate 的 `trigger_quality_gate` 是新 scope，旧 token 需重新生成才能使用。
 - ExternalEvent 的 agent_name/agent_source 是可选字段，历史数据可能为空。
 - rollback 端点需要 workflow_id 校验，确保 artifact 属于指定 workflow。

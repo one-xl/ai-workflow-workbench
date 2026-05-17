@@ -3,12 +3,15 @@ package service
 import (
 	"ai-workflow-workbench/backend/internal/llm"
 	"ai-workflow-workbench/backend/internal/model"
+	"ai-workflow-workbench/backend/internal/modelplunger"
+	wf "ai-workflow-workbench/backend/internal/workflow"
 	"ai-workflow-workbench/backend/pkg/utils"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"gorm.io/gorm"
+	"strconv"
 	"time"
 )
 
@@ -84,7 +87,51 @@ const OrchestratorPrompt = `你是 AI Workflow Workbench 的工作流总控智�
 }`
 
 func (s *OrchestratorService) PlanNextAction(ctx context.Context, userID uint, workflowID uint) (model.OrchestratorDecision, error) {
-	return model.OrchestratorDecision{}, errors.New("not implemented")
+	var workflow model.Workflow
+	if err := s.DB.Where("user_id = ?", userID).First(&workflow, workflowID).Error; err != nil {
+		return model.OrchestratorDecision{}, fmt.Errorf("工作流不存在或无权访问")
+	}
+
+	var nodes []model.WorkflowNode
+	var edges []model.WorkflowEdge
+	s.DB.Where("workflow_id = ?", workflowID).Order("order_index asc").Find(&nodes)
+	s.DB.Where("workflow_id = ?", workflowID).Find(&edges)
+
+	ordered, err := wf.TopologicalStrict(nodes, edges)
+	if err != nil {
+		return model.OrchestratorDecision{}, err
+	}
+
+	var nextNode *model.WorkflowNode
+	for i := range ordered {
+		n := &ordered[i]
+		if n.Status == "completed" || n.Status == "skipped" {
+			continue
+		}
+		if depErr := s.Parent.ensureDependenciesCompleted(workflowID, n.ID); depErr != nil {
+			continue
+		}
+		nextNode = n
+		break
+	}
+
+	if nextNode == nil {
+		decision := model.OrchestratorDecision{
+			WorkflowID:   workflowID,
+			DecisionType: "stop_workflow",
+			NextAction:   "none",
+			Reason:       "所有节点已完成或无可用节点",
+		}
+		s.DB.Create(&decision)
+		return decision, nil
+	}
+
+	decision, err := s.BuildDecisionForNode(ctx, userID, workflowID, nextNode.ID, nil)
+	if err != nil {
+		return model.OrchestratorDecision{}, err
+	}
+
+	return decision, nil
 }
 
 func (s *OrchestratorService) BuildDecisionForNode(ctx context.Context, userID uint, workflowID, nodeID uint, extraContext map[string]interface{}) (model.OrchestratorDecision, error) {
@@ -111,12 +158,58 @@ func (s *OrchestratorService) BuildDecisionForNode(ctx context.Context, userID u
 	if err != nil {
 		return model.OrchestratorDecision{}, err
 	}
+	useConfiguredProvider := false
+	if workflow.OrchestratorProviderID != "" {
+		if providerID, parseErr := strconv.ParseUint(workflow.OrchestratorProviderID, 10, 64); parseErr == nil {
+			if selectedProvider, selectedKey, selectErr := s.Parent.providerWithKey(userID, uint(providerID)); selectErr == nil {
+				provider = selectedProvider
+				apiKey = selectedKey
+				useConfiguredProvider = true
+			}
+		}
+	}
 
 	start := time.Now()
-	content, usage, _, responseRaw, err := s.LLM.Chat(ctx, provider.BaseURL, provider.EndpointPath, apiKey, provider.DefaultModel, []llm.Message{
+	selectedProviderID := ""
+	selectedModelItemID := ""
+
+	// Model selection for Orchestrator
+	if useConfiguredProvider {
+		if workflow.OrchestratorModel != "" {
+			provider.DefaultModel = workflow.OrchestratorModel
+		}
+	} else if s.Parent.Config.ModelPlungerMode == "remote" {
+		selectReq := modelplunger.ModelSelectRequest{
+			RequiredCapabilities: []string{"json", "reasoning"},
+			Caller:               fmt.Sprintf("orchestrator_%d_%d", workflowID, nodeID),
+		}
+		if workflow.OrchestratorModelItemID != "" {
+			selectReq.PreferredModelItemID = workflow.OrchestratorModelItemID
+		}
+		selectResp, selectErr := s.LLM.ModelPlungerClient.SelectModel(ctx, selectReq)
+		if selectErr == nil {
+			// Update local vars for logging
+			provider.DefaultModel = selectResp.Model
+			selectedProviderID = selectResp.ProviderID
+			selectedModelItemID = selectResp.ModelItemID
+		}
+	} else if workflow.OrchestratorModel != "" {
+		provider.DefaultModel = workflow.OrchestratorModel
+	}
+
+	messages := []llm.Message{
 		{Role: "system", Content: OrchestratorPrompt},
 		{Role: "user", Content: fmt.Sprintf("Current Context Pack:\n%s", string(packJSON))},
-	})
+	}
+	var content string
+	var usage llm.TokenUsage
+	var responseRaw []byte
+	var mpResp *modelplunger.ModelPlungerChatResponse
+	if useConfiguredProvider {
+		content, usage, _, responseRaw, err = s.LLM.ChatDirect(ctx, provider.BaseURL, provider.EndpointPath, apiKey, provider.DefaultModel, messages)
+	} else {
+		content, usage, _, responseRaw, mpResp, err = s.LLM.ChatSelected(ctx, provider.BaseURL, provider.EndpointPath, apiKey, selectedProviderID, selectedModelItemID, provider.DefaultModel, messages)
+	}
 
 	if err != nil {
 		return model.OrchestratorDecision{}, err
@@ -153,6 +246,16 @@ func (s *OrchestratorService) BuildDecisionForNode(ctx context.Context, userID u
 		RawResponse:             content,
 	}
 
+	if mpResp != nil {
+		decision.SelectedProviderID = mpResp.ProviderID
+		decision.SelectedModelItemID = mpResp.ModelItemID
+		decision.SelectedModel = mpResp.Model
+		decision.ModelSelectionReason = mpResp.Diagnosis
+		if mpResp.StandardizedError != nil {
+			decision.RisksJSON = mpResp.StandardizedError.Message // Or merge into Risks
+		}
+	}
+
 	if err := s.DB.Create(&decision).Error; err != nil {
 		return decision, err
 	}
@@ -166,7 +269,7 @@ func (s *OrchestratorService) BuildDecisionForNode(ctx context.Context, userID u
 		}
 	}
 
-	s.Parent.saveLog(workflowID, &nodeID, &provider.ID, "orchestrator_decision", []byte("Context Pack sent to Orchestrator"), responseRaw, "", usage.TotalTokens, start)
+	s.Parent.saveLog(workflowID, &nodeID, &provider.ID, "orchestrator_decision", []byte("Context Pack sent to Orchestrator"), responseRaw, "", usage.TotalTokens, start, mpResp)
 
 	return decision, nil
 }
@@ -179,7 +282,7 @@ func (s *OrchestratorService) RunNodeWithOrchestrator(ctx context.Context, userI
 	// Multi-round disclosure (max 3 rounds)
 	for round := 1; round <= 3; round++ {
 		s.DB.Model(&model.AgentState{}).Where("workflow_id = ?", workflowID).Updates(map[string]interface{}{
-			"status": "planning",
+			"status":     "planning",
 			"state_json": fmt.Sprintf(`{"rounds": %d, "current_node_id": %d}`, round, nodeID),
 		})
 
@@ -196,7 +299,7 @@ func (s *OrchestratorService) RunNodeWithOrchestrator(ctx context.Context, userI
 		// Process context requests
 		var requests []model.ContextRequest
 		s.DB.Where("workflow_id = ? AND node_id = ? AND status = ?", workflowID, nodeID, "pending").Find(&requests)
-		
+
 		newContextItems := make(map[string]interface{})
 		for _, req := range requests {
 			pack, err := s.Parent.ContextDisclosure.RequestMoreContext(workflowID, nodeID, req)
@@ -241,7 +344,7 @@ func (s *OrchestratorService) RunNodeWithOrchestrator(ctx context.Context, userI
 
 	var workflow model.Workflow
 	s.DB.First(&workflow, workflowID)
-	
+
 	provider, apiKey, err := s.Parent.providerWithKey(userID, *workflow.ModelProviderID)
 	if err != nil {
 		return node, err
@@ -260,7 +363,7 @@ func (s *OrchestratorService) RunNodeWithOrchestrator(ctx context.Context, userI
 
 	userPrompt := fmt.Sprintf("Context Pack:\n%s\n\nTask:\n%s\n\nPrompt:\n%s\n\nInput:\n%s", string(packJSON), node.Description, node.Prompt, node.Input)
 
-	content, usage, _, responseRaw, err := s.LLM.Chat(ctx, provider.BaseURL, provider.EndpointPath, apiKey, provider.DefaultModel, []llm.Message{
+	content, usage, _, responseRaw, mpResp, err := s.LLM.Chat(ctx, provider.BaseURL, provider.EndpointPath, apiKey, provider.DefaultModel, []llm.Message{
 		{Role: "system", Content: runNodePrompt},
 		{Role: "user", Content: userPrompt},
 	})
@@ -277,7 +380,7 @@ func (s *OrchestratorService) RunNodeWithOrchestrator(ctx context.Context, userI
 	// Summarize and validate
 	summary, _ := s.Parent.Context.SummarizeNodeOutput(workflowID, nodeID, content)
 	s.DB.Model(&node).Update("output_summary", summary)
-	
+
 	valResult, _ := s.Parent.Context.ValidateAgainstLockedContracts(workflowID, nodeID, content)
 	valJSON, _ := json.Marshal(valResult)
 	checkStatus := "pass"
@@ -285,14 +388,130 @@ func (s *OrchestratorService) RunNodeWithOrchestrator(ctx context.Context, userI
 		checkStatus = "failed"
 	}
 	s.DB.Model(&node).Updates(map[string]interface{}{
-		"contract_check_status":     checkStatus,
+		"contract_check_status":      checkStatus,
 		"contract_check_result_json": string(valJSON),
 	})
 
-	s.Parent.saveLog(workflowID, &node.ID, &provider.ID, status, []byte(userPrompt), responseRaw, errText, usage.TotalTokens, start)
+	s.Parent.saveLog(workflowID, &node.ID, &provider.ID, status, []byte(userPrompt), responseRaw, errText, usage.TotalTokens, start, mpResp)
 	s.Parent.publishNode(workflowID, node.ID, "node")
 	s.Parent.refreshProgress(workflowID)
 	s.DB.Model(&model.AgentState{}).Where("workflow_id = ?", workflowID).Update("status", "idle")
 
 	return node, nil
+}
+
+func (s *OrchestratorService) RunWorkflowWithOrchestrator(ctx context.Context, userID uint, workflowID uint) error {
+	runCtx, cancel, err := s.Parent.registerRun(ctx, workflowID)
+	if err != nil {
+		return err
+	}
+	defer s.Parent.unregisterRun(workflowID)
+	defer cancel()
+
+	var workflow model.Workflow
+	if err := s.DB.Where("user_id = ?", userID).First(&workflow, workflowID).Error; err != nil {
+		return fmt.Errorf("工作流不存在或无权访问")
+	}
+	if workflow.ModelProviderID == nil {
+		return errors.New("工作流未绑定模型平台，请先配置模型提供商")
+	}
+
+	var nodes []model.WorkflowNode
+	var edges []model.WorkflowEdge
+	if err := s.DB.Where("workflow_id = ?", workflowID).Order("order_index asc").Find(&nodes).Error; err != nil {
+		return err
+	}
+	s.DB.Where("workflow_id = ?", workflowID).Find(&edges)
+
+	ordered, err := wf.TopologicalStrict(nodes, edges)
+	if err != nil {
+		s.DB.Model(&model.Workflow{}).Where("id = ?", workflowID).Update("status", "failed")
+		s.Parent.publishSnapshot(workflowID, "final")
+		return err
+	}
+
+	s.DB.Model(&model.Workflow{}).Where("id = ?", workflowID).Update("status", "running")
+	s.DB.Model(&model.WorkflowNode{}).Where("workflow_id = ? AND status IN ?", workflowID, []string{"failed", "blocked"}).Update("status", "pending")
+	s.upsertAgentState(workflowID, nil, "running", `{"phase":"orchestrating"}`)
+	s.Parent.publishSnapshot(workflowID, "workflow")
+
+	for _, node := range ordered {
+		if err := runCtx.Err(); err != nil {
+			s.DB.Model(&model.Workflow{}).Where("id = ?", workflowID).Update("status", "canceled")
+			s.upsertAgentState(workflowID, nil, "failed", `{"phase":"canceled"}`)
+			s.Parent.publishSnapshot(workflowID, "final")
+			return errors.New("工作流运行已取消")
+		}
+
+		var current model.WorkflowNode
+		if err := s.DB.First(&current, node.ID).Error; err != nil {
+			continue
+		}
+		if current.Status == "completed" || current.Status == "skipped" {
+			continue
+		}
+
+		if err := s.Parent.ensureDependenciesCompleted(workflowID, current.ID); err != nil {
+			s.DB.Model(&model.WorkflowNode{}).Where("id = ?", current.ID).Update("status", "blocked")
+			s.upsertAgentState(workflowID, &current.ID, "failed", fmt.Sprintf(`{"phase":"blocked","node_id":%d}`, current.ID))
+			s.DB.Model(&model.Workflow{}).Where("id = ?", workflowID).Update("status", "failed")
+			s.Parent.publishSnapshot(workflowID, "final")
+			return fmt.Errorf("节点「%s」依赖未完成：%w", current.Title, err)
+		}
+
+		s.upsertAgentState(workflowID, &current.ID, "running", fmt.Sprintf(`{"phase":"executing_node","node_id":%d,"title":"%s"}`, current.ID, current.Title))
+
+		_, nodeErr := s.RunNodeWithOrchestrator(runCtx, userID, workflowID, current.ID)
+
+		if nodeErr != nil {
+			if runCtx.Err() != nil {
+				s.DB.Model(&model.Workflow{}).Where("id = ?", workflowID).Update("status", "canceled")
+				s.upsertAgentState(workflowID, nil, "failed", `{"phase":"canceled"}`)
+				s.Parent.publishSnapshot(workflowID, "final")
+				return errors.New("工作流运行已取消")
+			}
+
+			var pendingCount int64
+			s.DB.Model(&model.ContextRequest{}).Where("workflow_id = ? AND node_id = ? AND status = ?", workflowID, current.ID, "pending").Count(&pendingCount)
+			if pendingCount > 0 {
+				s.DB.Model(&model.Workflow{}).Where("id = ?", workflowID).Update("status", "waiting_user")
+				s.upsertAgentState(workflowID, &current.ID, "waiting_user", fmt.Sprintf(`{"phase":"waiting_context","node_id":%d,"pending_requests":%d}`, current.ID, pendingCount))
+				s.Parent.publishSnapshot(workflowID, "workflow")
+				return fmt.Errorf("节点「%s」需要更多上下文，%d 个请求等待用户审批", current.Title, pendingCount)
+			}
+
+			s.DB.Model(&model.Workflow{}).Where("id = ?", workflowID).Update("status", "failed")
+			s.upsertAgentState(workflowID, &current.ID, "failed", fmt.Sprintf(`{"phase":"node_failed","node_id":%d,"error":"%s"}`, current.ID, nodeErr.Error()))
+			s.Parent.publishSnapshot(workflowID, "final")
+			return fmt.Errorf("节点「%s」执行失败：%w", current.Title, nodeErr)
+		}
+	}
+
+	s.DB.Model(&model.Workflow{}).Where("id = ?", workflowID).Updates(map[string]interface{}{"status": "completed", "progress": 100})
+	s.upsertAgentState(workflowID, nil, "completed", `{"phase":"completed"}`)
+	s.Parent.publishSnapshot(workflowID, "final")
+	return nil
+}
+
+func (s *OrchestratorService) upsertAgentState(workflowID uint, currentNodeID *uint, status, stateJSON string) {
+	var state model.AgentState
+	err := s.DB.Where("workflow_id = ?", workflowID).First(&state).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		state = model.AgentState{
+			WorkflowID:    workflowID,
+			CurrentNodeID: currentNodeID,
+			Status:        status,
+			StateJSON:     stateJSON,
+		}
+		s.DB.Create(&state)
+		return
+	}
+	if err != nil {
+		return
+	}
+	s.DB.Model(&state).Updates(map[string]interface{}{
+		"current_node_id": currentNodeID,
+		"status":          status,
+		"state_json":      stateJSON,
+	})
 }

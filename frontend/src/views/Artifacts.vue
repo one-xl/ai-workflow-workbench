@@ -85,7 +85,10 @@ async function remove(id: number) {
     await api.deleteArtifact(id)
     ElMessage.success('已删除')
     load()
-  } catch (e) {}
+  } catch (e: any) {
+    if (e === 'cancel' || e === 'close') return
+    ElMessage.error(e.response?.data?.message || e.response?.data?.error || e.message || '删除失败')
+  }
 }
 
 function renderMarkdown(content: string) {

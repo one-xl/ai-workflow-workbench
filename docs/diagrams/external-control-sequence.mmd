@@ -1,0 +1,55 @@
+sequenceDiagram
+    participant User as 用户
+    participant Agent as 外部 Agent<br/>(Codex/Cursor/MiMo)
+    participant API as External Control API
+    participant WB as Workbench Backend
+    participant SSE as SSE Stream
+    participant Web as Web Canvas
+    participant DC as DeliveryCenter
+
+    User->>WB: 创建工作流 + 生成 external token
+    WB-->>User: 返回 token (一次性显示)
+
+    User->>Agent: 配置 token + workflow_id
+
+    Agent->>API: GET /state (scope: read_state)
+    API->>WB: 验证 token + scope
+    WB-->>API: workflow state
+    API-->>Agent: workflow state
+
+    Agent->>API: GET /nodes (scope: read_nodes)
+    API->>WB: 验证 token + scope
+    WB-->>API: nodes + edges
+    API-->>Agent: nodes list
+
+    Agent->>API: POST /context/request (scope: request_context)
+    API->>WB: 创建 ContextRequest
+    WB-->>Agent: context pack (Level 0-2)
+
+    Note over Agent: 基于上下文生成 output
+
+    Agent->>API: POST /nodes/:id/output (scope: write_output)
+    API->>WB: 验证 token + scope + artifact type
+    WB->>WB: 保存 output + artifacts
+    WB->>WB: 保存 NodeOutputVersion 快照
+    WB->>WB: 契约检查
+    WB->>SSE: 推送 node 事件
+    SSE-->>Web: 实时更新节点状态
+    WB->>SSE: 推送 external_event
+    SSE-->>Web: External Events 面板更新
+    WB-->>API: 写入成功
+    API-->>Agent: 200 OK
+
+    Agent->>API: POST /events (scope: read_state)
+    API->>WB: 记录 ExternalEvent
+    WB->>SSE: 推送 external_event
+    SSE-->>Web: 事件面板更新
+
+    Agent->>API: POST /delivery/package (scope: trigger_delivery)
+    API->>WB: 设置 delivery_status = packaged
+    WB->>SSE: 推送 workflow 事件
+    SSE-->>Web: DeliveryCenter 更新
+    WB-->>API: packaged
+    API-->>Agent: 200 OK
+
+    Note over Web: 用户在 DeliveryCenter<br/>查看所有 artifact

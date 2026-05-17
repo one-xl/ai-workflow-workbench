@@ -1,0 +1,32 @@
+sequenceDiagram
+    participant Caller as 调用方<br/>(Web/IDE/MCP)
+    participant API as External Control API
+    participant WB as Workbench Backend
+    participant Ctx as ProjectContext
+    participant Log as ContextDisclosureLog
+
+    Caller->>API: POST /context/request
+    Note right of Caller: request_type: need_api_contract<br/>target_level: 2<br/>target_module: workflow<br/>target_key: POST /api/workflows/analyze<br/>reason: "Need contract for handler generation"
+
+    API->>WB: 验证 token + scope (request_context)
+    WB->>WB: 创建 ContextRequest 记录
+
+    alt Level 0 (Minimal Context)
+        WB->>Ctx: BuildMinimalContextPack
+        Ctx-->>WB: 当前节点 + 直接依赖摘要 + 基础规则
+    else Level 1 (Contract Summary)
+        WB->>Ctx: GetModuleContext
+        Ctx-->>WB: 相关 API、数据库、命名规则摘要
+    else Level 2 (Focused Contract Detail)
+        WB->>Ctx: GetModuleContext + GetKeyContext
+        Ctx-->>WB: 指定 API/表/实体的完整信息
+    else Level 3 (Dependency Detail)
+        WB->>Ctx: GetNodeOutput (前置节点)
+        Ctx-->>WB: 指定前置节点的完整输出
+    end
+
+    WB->>Log: LogDisclosure(Level, Reason, RequestedBy)
+    WB-->>API: context pack
+    API-->>Caller: disclosed context
+
+    Note over Caller: 使用披露的上下文<br/>生成节点 output

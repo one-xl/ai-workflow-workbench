@@ -13,6 +13,8 @@
         <el-menu-item index="/workflows/new">新建工作流</el-menu-item>
         <el-menu-item index="/templates">📋 模板库</el-menu-item>
         <el-menu-item index="/model-providers">模型配置</el-menu-item>
+        <el-menu-item index="/orchestrator">🤖 总控智能体</el-menu-item>
+        <el-menu-item index="/model-plunger">🚽 模型马桶塞</el-menu-item>
         <el-menu-item index="/execution-logs">执行日志</el-menu-item>
         <el-menu-item index="/prompt-templates">Prompt 模板</el-menu-item>
         <el-menu-item index="/artifacts">成果资产</el-menu-item>

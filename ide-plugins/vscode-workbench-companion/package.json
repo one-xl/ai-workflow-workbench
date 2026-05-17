@@ -1,0 +1,124 @@
+{
+  "name": "vscode-workbench-companion",
+  "displayName": "AI Workflow Workbench Companion",
+  "description": "VS Code / Cursor companion sidebar for connecting to AI Workflow Workbench. Observe workflow status, write back code, and trigger delivery.",
+  "version": "0.1.0",
+  "publisher": "ai-workflow-workbench",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Other",
+    "Programming Languages"
+  ],
+  "keywords": [
+    "workflow",
+    "ai",
+    "harness",
+    "workbench",
+    "external-agent"
+  ],
+  "activationEvents": [],
+  "main": "./out/extension.js",
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "workbench-companion",
+          "title": "AI Workbench",
+          "icon": "resources/workbench-icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "workbench-companion": [
+        {
+          "id": "workflowState",
+          "name": "Workflow 状态"
+        },
+        {
+          "id": "externalEvents",
+          "name": "External Events"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "workbenchCompanion.refresh",
+        "title": "AI Workbench: Refresh",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "workbenchCompanion.openWebCanvas",
+        "title": "AI Workbench: Open Web Canvas",
+        "icon": "$(browser)"
+      },
+      {
+        "command": "workbenchCompanion.writeSelection",
+        "title": "AI Workbench: Write Selection to Node Output",
+        "icon": "$(cloud-upload)"
+      },
+      {
+        "command": "workbenchCompanion.writeCurrentFile",
+        "title": "AI Workbench: Write Current File as Artifact",
+        "icon": "$(file-code)"
+      },
+      {
+        "command": "workbenchCompanion.packageDelivery",
+        "title": "AI Workbench: Package Delivery",
+        "icon": "$(package)"
+      },
+      {
+        "command": "workbenchCompanion.showQualityGate",
+        "title": "AI Workbench: Show Quality Gate",
+        "icon": "$(checklist)"
+      },
+      {
+        "command": "workbenchCompanion.reportEvent",
+        "title": "AI Workbench: Report External Event",
+        "icon": "$(comment)"
+      },
+      {
+        "command": "workbenchCompanion.configure",
+        "title": "AI Workbench: Configure Connection",
+        "icon": "$(settings-gear)"
+      }
+    ],
+    "configuration": {
+      "title": "AI Workflow Workbench",
+      "properties": {
+        "aiWorkflowWorkbench.baseUrl": {
+          "type": "string",
+          "default": "http://localhost:8080",
+          "description": "AI Workflow Workbench base URL"
+        },
+        "aiWorkflowWorkbench.workflowId": {
+          "type": "string",
+          "default": "",
+          "description": "Workflow ID to observe and control"
+        },
+        "aiWorkflowWorkbench.externalToken": {
+          "type": "string",
+          "default": "",
+          "description": "External control token for Workbench API authentication"
+        },
+        "aiWorkflowWorkbench.autoRefreshIntervalSeconds": {
+          "type": "number",
+          "default": 10,
+          "description": "Auto-refresh interval in seconds (0 to disable)"
+        }
+      }
+    }
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run compile",
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./",
+    "lint": "eslint src --ext ts"
+  },
+  "devDependencies": {
+    "@types/vscode": "^1.85.0",
+    "@types/node": "^20.11.0",
+    "typescript": "^5.3.0"
+  }
+}

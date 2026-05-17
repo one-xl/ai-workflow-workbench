@@ -1,0 +1,104 @@
+graph TB
+    subgraph Web["Web 前端 (Vue 3 + Vite + Element Plus + Vue Flow)"]
+        Canvas["WorkflowCanvas.vue<br/>主操作中心"]
+        RightPanel["WorkflowRightPanel.vue<br/>右侧面板"]
+        ActionBar["WorkflowActionBar.vue<br/>顶部操作栏"]
+        DeliveryCenter["DeliveryCenter.vue<br/>交付中心"]
+        QualityGate["QualityGatePanel.vue<br/>质量门禁"]
+        NodePanel["NodeControlPanel.vue<br/>节点控制台"]
+        Suggestion["NextStepSuggestion.vue<br/>下一步建议"]
+        CmdPalette["CommandPalette.vue<br/>Ctrl+K 命令面板"]
+    end
+
+    subgraph Backend["Backend (Go + Gin + GORM)"]
+        Router["router.go<br/>路由注册"]
+        Handler["handler/<br/>API 处理器"]
+        Service["service/<br/>业务逻辑"]
+        Orchestrator["OrchestratorService<br/>总控 Agent"]
+        SuggestionSvc["SuggestionService<br/>下一步建议"]
+        QualityGateSvc["QualityGateService<br/>质量门禁"]
+        ContextSvc["ContextService<br/>上下文记忆"]
+        ContractSvc["ContractService<br/>契约锁定"]
+        ContextDisclosure["ContextDisclosureService<br/>渐进式披露"]
+    end
+
+    subgraph Data["数据层"]
+        DB["SQLite / MySQL / PostgreSQL"]
+        ProjectContext["ProjectContext<br/>结构化上下文"]
+        ContractChange["ContractChange<br/>契约变更记录"]
+        ExternalEvent["ExternalEvent<br/>外部事件审计"]
+        ExecutionLog["ExecutionLog<br/>执行日志"]
+        NodeVersion["NodeOutputVersion<br/>版本回滚"]
+        ArtifactVersion["ArtifactVersion<br/>版本回滚"]
+    end
+
+    subgraph ExternalControl["外部控制 API"]
+        ExtAPI["/api/external/workflows/:id/*"]
+        TokenAuth["Token 鉴权 + Scopes"]
+        Writeback["External Output Writeback"]
+    end
+
+    subgraph IDE["IDE 插件"]
+        VSCode["VS Code/Cursor Plugin<br/>侧边栏 Companion"]
+    end
+
+    subgraph MCP["MCP Server"]
+        MCPServer["mcp-server/<br/>stdio MCP 协议"]
+        MCPTools["6 个 MCP 工具"]
+    end
+
+    subgraph ExternalAgent["外部 Agent"]
+        Mock["external-agent-mock<br/>mock 模式"]
+        MiMo["external-agent-mock<br/>MiMo 模式"]
+    end
+
+    subgraph ModelPlunger["模型马桶塞"]
+        MP["Model Plunger<br/>仅连通性测试"]
+    end
+
+    Canvas --> RightPanel
+    Canvas --> ActionBar
+    RightPanel --> DeliveryCenter
+    RightPanel --> QualityGate
+    RightPanel --> NodePanel
+    Canvas --> Suggestion
+    Canvas --> CmdPalette
+
+    Canvas -->|"HTTP/SSE"| Handler
+    RightPanel -->|"HTTP"| Handler
+    Handler --> Service
+    Service --> Orchestrator
+    Service --> SuggestionSvc
+    Service --> QualityGateSvc
+    Service --> ContextSvc
+    Service --> ContractSvc
+    Service --> ContextDisclosure
+    Service --> DB
+    DB --> ProjectContext
+    DB --> ContractChange
+    DB --> ExternalEvent
+    DB --> ExecutionLog
+    DB --> NodeVersion
+    DB --> ArtifactVersion
+
+    ExtAPI --> TokenAuth
+    ExtAPI --> Writeback
+    Writeback --> Service
+
+    VSCode -->|"HTTP (External Control API)"| ExtAPI
+    MCPServer -->|"HTTP (External Control API)"| ExtAPI
+    MCPServer --> MCPTools
+
+    Mock -->|"HTTP"| ExtAPI
+    MiMo -->|"HTTP"| ExtAPI
+
+    Service -.->|"连通性测试"| MP
+
+    style Web fill:#e8f5e9,stroke:#4caf50
+    style Backend fill:#e3f2fd,stroke:#2196f3
+    style Data fill:#fff3e0,stroke:#ff9800
+    style ExternalControl fill:#fce4ec,stroke:#e91e63
+    style IDE fill:#f3e5f5,stroke:#9c27b0
+    style MCP fill:#e0f7fa,stroke:#00bcd4
+    style ExternalAgent fill:#fff8e1,stroke:#ffc107
+    style ModelPlunger fill:#fafafa,stroke:#9e9e9e

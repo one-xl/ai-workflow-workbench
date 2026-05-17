@@ -27,7 +27,7 @@
 
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { api } from '../api/workbench'
 import type { PromptTemplate } from '../types'
 
@@ -45,7 +45,16 @@ async function save() {
   editingId.value ? await api.updateTemplate(editingId.value, form) : await api.createTemplate(form)
   dialog.value = false; ElMessage.success('已保存'); load()
 }
-async function remove(id: number) { await api.deleteTemplate(id); ElMessage.success('已删除'); load() }
+async function remove(id: number) {
+  try {
+    await ElMessageBox.confirm('确定要删除该 Prompt 模板吗？', '删除确认', { type: 'warning' })
+    await api.deleteTemplate(id)
+    ElMessage.success('已删除')
+    load()
+  } catch (e: any) {
+    if (e === 'cancel' || e === 'close') return
+    ElMessage.error(e.response?.data?.message || e.response?.data?.error || e.message || '删除失败')
+  }
+}
 onMounted(load)
 </script>
-

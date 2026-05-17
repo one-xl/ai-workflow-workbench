@@ -29,6 +29,9 @@ http.interceptors.response.use(
 
 export async function unwrap<T>(promise: Promise<{ data: ApiResponse<T> }>) {
   const res = await promise
-  return res.data.data
+  const payload = res.data as ApiResponse<T> | T
+  if (payload && typeof payload === 'object' && 'data' in payload && 'code' in payload) {
+    return (payload as ApiResponse<T>).data
+  }
+  return payload as T
 }
-

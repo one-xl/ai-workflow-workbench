@@ -100,7 +100,8 @@ async function confirmDelete(t: any) {
     ElMessage.success('已删除')
     items.value = items.value.filter(item => item.id !== t.id)
   } catch (e: any) {
-    if (e !== 'cancel') ElMessage.error(e.response?.data?.message || '删除失败')
+    if (e === 'cancel' || e === 'close') return
+    ElMessage.error(e.response?.data?.message || e.response?.data?.error || e.message || '删除失败')
   }
 }
 </script>

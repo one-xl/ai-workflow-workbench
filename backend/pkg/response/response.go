@@ -15,3 +15,12 @@ func OK(c *gin.Context, data interface{}) {
 func Error(c *gin.Context, status int, message string) {
 	c.JSON(status, Body{Code: status, Message: message})
 }
+
+// ErrorDetail returns an error response with additional structured detail fields.
+func ErrorDetail(c *gin.Context, status int, message string, detail map[string]interface{}) {
+	body := gin.H{"code": status, "message": message}
+	for k, v := range detail {
+		body[k] = v
+	}
+	c.JSON(status, body)
+}

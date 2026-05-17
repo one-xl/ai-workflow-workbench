@@ -120,13 +120,13 @@ function viewDetail(row: ExecutionLog) {
   drawer.value = true
 }
 
-function statusType(status: string) {
-  const map: Record<string, string> = {
+function statusType(status: string): 'success' | 'warning' | 'info' | 'danger' {
+  const map: Record<string, 'success' | 'warning' | 'info' | 'danger'> = {
     completed: 'success',
     failed: 'danger',
     canceled: 'warning',
     skipped: 'info',
-    running: ''
+    running: 'info'
   }
   return map[status] || 'info'
 }

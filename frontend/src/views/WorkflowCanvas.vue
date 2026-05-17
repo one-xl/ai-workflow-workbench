@@ -1,181 +1,250 @@
 <template>
   <div class="canvas-page" v-if="detail">
-    <div class="canvas-toolbar">
-      <div>
-        <strong>{{ detail.workflow.title }}</strong>
-        <span class="muted"> {{ detail.workflow.status }} / {{ detail.workflow.progress }}%</span>
-        <el-tag size="small" :type="sseConnected ? 'success' : 'info'" style="margin-left: 10px">
-          {{ sseConnected ? '实时同步' : '轮询备用' }}
+    <WorkflowActionBar
+      :workflow="detail.workflow"
+      :actions="workflowActions"
+      :selected-node-id="selected?.id"
+      :failed-count="failedNodes.length"
+      :model-plunger-status="modelPlungerStatus"
+      :sse-connected="sseConnected"
+      @action="handleWorkflowAction"
+      @open-panel="openPanel"
+    />
+
+    <section class="external-control-strip">
+      <div class="strip-info">
+        <strong>{{ controlModeLabel }}</strong>
+        <span v-if="externalToolLabel" class="external-muted">Agent: {{ externalToolLabel }}</span>
+        <span v-if="detail.workflow.external_orchestrator_source && detail.workflow.external_orchestrator_source !== 'unknown'" class="external-muted">Source: {{ detail.workflow.external_orchestrator_source }}</span>
+        <span v-if="detail.workflow.orchestrator_mode === 'external'" class="external-muted">Mode: external</span>
+        <span v-if="detail.workflow.external_trace_id" class="external-muted">Trace: {{ detail.workflow.external_trace_id }}</span>
+        <span v-if="!externalToolLabel && detail.workflow.orchestrator_mode === 'external'" class="external-muted external-unspecified">External Agent not specified</span>
+      </div>
+      <div class="external-actions">
+        <el-tag v-if="detail.workflow.external_control_enabled" size="small" :type="detail.workflow.external_control_read_only ? 'warning' : 'success'">
+          {{ detail.workflow.external_control_read_only ? 'Read only' : 'Writable' }}
         </el-tag>
+        <el-tag v-if="detail.workflow.external_control_scopes" size="small" type="info">
+          Scopes: {{ detail.workflow.external_control_scopes }}
+        </el-tag>
+        <el-tag v-if="detail.workflow.external_control_expires_at" size="small" type="info">
+          Expires: {{ formatExpiry(detail.workflow.external_control_expires_at) }}
+        </el-tag>
+        <el-tag v-if="sseConnected" size="small" type="success">SSE connected</el-tag>
+        <el-tag v-else size="small" type="info">SSE disconnected</el-tag>
+        <el-button size="small" @click="openPanel('externalEvents')">External events</el-button>
+        <el-button size="small" type="primary" @click="showExternalControlDialog = true">Generate token</el-button>
+        <el-button size="small" type="danger" :disabled="!detail.workflow.external_control_enabled" @click="revokeExternalControl">Revoke</el-button>
       </div>
-      <div>
-        <el-button @click="load">刷新</el-button>
-        <el-button type="primary" :loading="runningWorkflow" @click="runWorkflow">运行工作流</el-button>
-        <el-button type="warning" :disabled="!isWorkflowRunning" @click="cancelWorkflow">取消运行</el-button>
-        <el-button @click="expandAll">全部展开</el-button>
-        <el-button @click="collapseAll">折叠子节点</el-button>
-        <el-dropdown @command="handleExport" style="margin-left: 12px">
-          <el-button type="info" plain>导出结果 <el-icon class="el-icon--right"><arrow-down /></el-icon></el-button>
-          <template #dropdown>
-            <el-dropdown-menu>
-              <el-dropdown-item command="markdown">标准 Markdown</el-dropdown-item>
-              <el-dropdown-item command="json">原始 JSON</el-dropdown-item>
-              <el-dropdown-divider />
-              <el-dropdown-item command="development_plan">项目开发计划</el-dropdown-item>
-              <el-dropdown-item command="video_plan">视频制作方案</el-dropdown-item>
-              <el-dropdown-item command="code_tasks">代码任务清单</el-dropdown-item>
-              <el-dropdown-item command="test_cases">测试用例表格</el-dropdown-item>
-              <el-dropdown-item command="thesis_outline">毕业论文大纲</el-dropdown-item>
-            </el-dropdown-menu>
-          </template>
-        </el-dropdown>
-        <el-button type="success" plain @click="saveAsTemplate" style="margin-left: 12px">保存为模板</el-button>
-        <el-divider direction="vertical" />
-        <el-button type="primary" bg @click="orchestratorPlan">总控规划</el-button>
-        <el-button type="warning" bg @click="orchestratorRun">总控运行</el-button>
-        <el-button @click="$router.push(`/workflows/${workflowId}/contexts`)">上下文记忆</el-button>
-        <el-button @click="$router.push(`/workflows/${workflowId}/contracts`)">契约锁定</el-button>
-        <el-button @click="$router.push(`/workflows/${workflowId}/audit`)">审计披露</el-button>
-      </div>
-    </div>
+    </section>
 
-    <div class="flow-wrap">
-      <div v-if="!loading && detail.nodes.length === 0" class="canvas-empty-guide">
-        <el-empty description="当前工作流暂无模块">
-          <p class="muted">这可能是因为初始化拆解失败，或者您清空了所有节点。</p>
-          <el-button type="primary" @click="$router.push('/workflows/new')">返回重新创建</el-button>
-        </el-empty>
-      </div>
-      <VueFlow
-        v-else
-        :nodes="flowNodes"
-        :edges="flowEdges"
-        fit-view-on-init
-        @node-click="onNodeClick"
-        @node-drag-stop="onDragStop"
-      >
-        <template #node-workbench="props">
-          <div class="node-card" :class="`status-${props.data.status}`">
-            <div class="node-title-row">
-              <h4>{{ props.data.label }}</h4>
-              <button
-                v-if="props.data.hasChildren"
-                class="node-toggle"
-                :title="props.data.expanded ? '折叠子节点' : '展开子节点'"
-                @click.stop="toggleNode(props.data.nodeId)"
-              >
-                {{ props.data.expanded ? '-' : '+' }}
-              </button>
-            </div>
-            <p>{{ props.data.description }}</p>
-            <div class="node-meta">
-              <span>L{{ props.data.level }}</span>
-              <el-tooltip v-if="props.data.contractStatus" :content="props.data.contractResult">
-                <el-tag size="small" :type="props.data.contractStatus === 'pass' ? 'success' : (props.data.contractStatus === 'warning' ? 'warning' : 'danger')">
-                  契约: {{ props.data.contractStatus }}
-                </el-tag>
-              </el-tooltip>
-              <span>{{ props.data.childCount ? `${props.data.childCount} 子节点` : props.data.status }}</span>
-            </div>
+    <el-dialog v-model="showExternalControlDialog" title="Generate External Control Token" width="560px" :close-on-click-modal="false">
+      <el-form label-width="120px">
+        <el-form-item label="Read-only">
+          <el-switch v-model="extCtrlForm.read_only" @change="onReadOnlyChange" />
+          <span class="form-hint">Read-only tokens can only read state and request context.</span>
+        </el-form-item>
+        <el-form-item label="Orchestrator">
+          <el-input v-model="extCtrlForm.external_orchestrator_name" placeholder="e.g. Codex, Cursor, MiMo" />
+        </el-form-item>
+        <el-form-item label="Source">
+          <el-select v-model="extCtrlForm.external_orchestrator_source" style="width: 100%">
+            <el-option label="codex" value="codex" />
+            <el-option label="gemini" value="gemini" />
+            <el-option label="mimo" value="mimo" />
+            <el-option label="cursor" value="cursor" />
+            <el-option label="claude_code" value="claude_code" />
+            <el-option label="antigravity" value="antigravity" />
+            <el-option label="mcp_client" value="mcp_client" />
+            <el-option label="ide_plugin" value="ide_plugin" />
+            <el-option label="api" value="api" />
+            <el-option label="custom_agent" value="custom_agent" />
+            <el-option label="unknown" value="unknown" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="Session ID">
+          <el-input v-model="extCtrlForm.external_session_id" placeholder="optional session id" />
+        </el-form-item>
+        <el-form-item label="Expiry (hours)">
+          <el-input-number v-model="extCtrlForm.expires_in_hours" :min="1" :max="168" />
+        </el-form-item>
+        <el-form-item label="Permission">
+          <el-radio-group v-model="scopePreset" @change="onPresetChange">
+            <el-radio value="readonly">Read-only observer</el-radio>
+            <el-radio value="executor">External executor</el-radio>
+            <el-radio value="orchestrator">External orchestrator</el-radio>
+            <el-radio value="admin">Admin</el-radio>
+            <el-radio value="custom">Custom</el-radio>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item v-if="scopePreset === 'custom'" label="Scopes">
+          <el-checkbox-group v-model="extCtrlForm.scopes">
+            <el-checkbox v-for="s in allScopes" :key="s" :value="s" :disabled="extCtrlForm.read_only && !readOnlyScopes.includes(s)">{{ s }}</el-checkbox>
+          </el-checkbox-group>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="showExternalControlDialog = false">Cancel</el-button>
+        <el-button type="primary" @click="submitExternalControl">Generate Token</el-button>
+      </template>
+    </el-dialog>
+
+    <el-alert
+      v-if="lastExternalToken"
+      type="warning"
+      show-icon
+      :closable="true"
+      class="canvas-status-alert"
+      title="External control token is shown once. Copy it now and store it securely."
+      @close="lastExternalToken = ''"
+    >
+      <template #default>
+        <div class="token-detail">
+          <div class="token-line">
+            <code>{{ lastExternalToken }}</code>
+            <el-button size="small" @click="copyExternalInfo">Copy External API info</el-button>
           </div>
-        </template>
-      </VueFlow>
-    </div>
-
-    <el-drawer v-model="drawer" size="42%" title="模块详情">
-      <template v-if="selected">
-        <el-form label-position="top">
-          <el-form-item label="标题">
-            <el-input v-model="selected.title" />
-          </el-form-item>
-          <el-form-item label="描述">
-            <el-input v-model="selected.description" type="textarea" :rows="3" />
-          </el-form-item>
-          <el-form-item label="Prompt 模板">
-            <el-space style="width: 100%" alignment="center">
-              <el-select
-                v-model="selectedTemplateId"
-                filterable
-                placeholder="选择模板填入 Prompt"
-                style="width: 340px"
-              >
-                <el-option
-                  v-for="template in recommendedTemplates"
-                  :key="template.id"
-                  :label="templateLabel(template)"
-                  :value="template.id"
-                />
-              </el-select>
-              <el-button :disabled="!selectedTemplateId" @click="applyTemplate">填入</el-button>
-            </el-space>
-          </el-form-item>
-          <el-form-item label="Prompt">
-            <el-input v-model="selected.prompt" type="textarea" :rows="6" @input="onNodeParamsChange" />
-          </el-form-item>
-          <el-form-item label="Input">
-            <el-input v-model="selected.input" type="textarea" :rows="4" @input="onNodeParamsChange" />
-          </el-form-item>
-          <div class="node-token-estimate" v-if="nodeEstimation">
-            预计输入: <strong>{{ nodeEstimation.input_tokens }}</strong> tokens | 
-            预计消耗: <strong>{{ nodeEstimation.total_token_range[0] }}-{{ nodeEstimation.total_token_range[1] }}</strong>
-            <span v-if="nodeEstimation.estimated_cost"> | 约 <strong>¥{{ nodeEstimation.estimated_cost.toFixed(4) }}</strong></span>
+          <div class="token-meta">
+            <el-tag size="small" :type="lastExternalReadOnly ? 'warning' : 'success'">{{ lastExternalReadOnly ? 'Read only' : 'Writable' }}</el-tag>
+            <el-tag size="small" type="info">Expires: {{ lastExternalExpiresAt }}</el-tag>
+            <el-tag size="small" type="info">Scopes: {{ lastExternalScopes.join(', ') }}</el-tag>
           </div>
-          <el-form-item v-if="dependencies.length > 0" label="引用上下文">
-            <div style="display:flex; flex-wrap: wrap; gap: 4px">
-              <el-tag v-for="dep in dependencies" :key="dep.id" size="small" :type="dep.status === 'completed' ? 'success' : 'info'">
-                {{ dep.title }}
-              </el-tag>
-            </div>
-            <div class="muted" style="font-size: 11px; margin-top: 4px">执行时将自动组合上述节点的输出作为背景上下文</div>
-          </el-form-item>
-          <el-form-item label="Output" style="margin-top: 10px">
-            <el-input v-model="selected.output" type="textarea" :rows="8" />
-          </el-form-item>
-        </el-form>
-        <el-space>
-          <el-button @click="saveNode">保存</el-button>
-          <el-button type="primary" :loading="runningNode" :disabled="selected.status === 'skipped'" @click="runNode">
-            {{ selected.status === 'failed' || selected.status === 'canceled' ? '重新运行' : '运行节点' }}
-          </el-button>
-          <el-button
-            type="warning"
-            :disabled="selected.status === 'running' || selected.status === 'completed'"
-            @click="skipNode"
-          >
-            跳过节点
-          </el-button>
-          <el-button :loading="decomposing" @click="decompose">继续拆分</el-button>
-          <el-button type="primary" bg @click="orchestratorRunNode">总控执行</el-button>
-        </el-space>
+        </div>
+      </template>
+    </el-alert>
 
-        <div v-if="selected.output_summary" class="output-summary">
-          <h4>输出摘要</h4>
-          <p>{{ selected.output_summary }}</p>
+    <el-alert
+      v-if="modelPlungerStatus?.ok === false"
+      type="error"
+      show-icon
+      :closable="false"
+      title="模型马桶塞服务不可用"
+      :description="modelPlungerStatus.message"
+      class="canvas-status-alert"
+    >
+      <template #default>
+        <el-button size="small" type="danger" @click="checkModelPlunger">检查连接</el-button>
+        <el-button size="small" @click="openModelPlunger">打开模型马桶塞</el-button>
+        <el-button size="small" @click="openPanel('modelCalls')">查看模型调用</el-button>
+      </template>
+    </el-alert>
+
+    <NextStepSuggestion
+      class="canvas-suggestion"
+      :suggestion="suggestion"
+      @run-action="runSuggestionAction"
+      @refresh="loadSuggestion"
+    />
+
+    <div class="canvas-workspace">
+      <div class="flow-wrap">
+        <!-- Canvas Progress Overlay -->
+        <div class="canvas-progress-overlay">
+          <div class="progress-info">
+            <span class="label">工作流总进度</span>
+            <span class="percentage">{{ detail.workflow.progress }}%</span>
+          </div>
+          <el-progress 
+            :percentage="detail.workflow.progress" 
+            :stroke-width="10" 
+            :show-text="false"
+            :status="detail.workflow.status === 'completed' ? 'success' : (detail.workflow.status === 'failed' ? 'exception' : '')"
+            class="main-progress"
+          />
         </div>
 
-        <el-form-item label="上下文摘要 (Context Digest)" style="margin-top: 16px">
-          <el-input v-model="selected.context_digest" type="textarea" :rows="3" placeholder="节点生成的新事实摘要" />
-        </el-form-item>
+        <div v-if="!loading && detail.nodes.length === 0" class="canvas-empty-guide">
+          <el-empty description="当前工作流暂无节点">
+            <p class="muted">这可能是因为初始化拆解失败，或者你清空了所有节点。</p>
+            <el-button type="primary" @click="$router.push('/workflows/new')">返回重新创建</el-button>
+          </el-empty>
+        </div>
+        <VueFlow
+          v-else
+          :nodes="flowNodes"
+          :edges="flowEdges"
+          fit-view-on-init
+          @node-click="onNodeClick"
+          @node-drag-stop="onDragStop"
+        >
+          <template #node-workbench="props">
+            <div class="node-card" :class="`status-${props.data.status}`">
+              <div class="status-indicator"></div>
+              <div class="node-content">
+                <div class="node-title-row">
+                  <h4>{{ props.data.label }}</h4>
+                  <button
+                    v-if="props.data.hasChildren"
+                    class="node-toggle"
+                    :title="props.data.expanded ? '折叠子节点' : '展开子节点'"
+                    @click.stop="toggleNode(props.data.nodeId)"
+                  >
+                    {{ props.data.expanded ? '-' : '+' }}
+                  </button>
+                </div>
+                <p>{{ props.data.description }}</p>
+                <div class="node-meta">
+                  <span>L{{ props.data.level }}</span>
+                  <el-tooltip v-if="props.data.contractStatus" :content="props.data.contractResult">
+                    <el-tag size="small" :type="props.data.contractStatus === 'pass' ? 'success' : (props.data.contractStatus === 'warning' ? 'warning' : 'danger')">
+                      契约: {{ props.data.contractStatus }}
+                    </el-tag>
+                  </el-tooltip>
+                  <span>{{ props.data.childCount ? `${props.data.childCount} 子节点` : props.data.status }}</span>
+                </div>
+              </div>
+            </div>
+          </template>
+        </VueFlow>
+      </div>
 
-        <el-tabs type="border-card" style="margin-top: 20px">
-          <el-tab-pane label="披露记录">
-            <el-table :data="nodeDisclosures" size="small">
-              <el-table-column prop="disclosure_level" label="等级" width="60" />
-              <el-table-column prop="disclosure_reason" label="原因" />
-              <el-table-column prop="requested_by" label="请求者" width="100" />
-            </el-table>
-          </el-tab-pane>
-          <el-tab-pane label="上下文请求">
-            <el-table :data="nodeRequests" size="small">
-              <el-table-column prop="target_level" label="等级" width="60" />
-              <el-table-column prop="request_type" label="类型" width="120" />
-              <el-table-column prop="status" label="状态" width="80" />
-            </el-table>
-            <el-button type="primary" size="small" style="margin-top: 10px" @click="showManualRequest = true">手动请求更多上下文</el-button>
-          </el-tab-pane>
-        </el-tabs>
-      </template>
-    </el-drawer>
+      <WorkflowRightPanel
+        v-model="activePanel"
+        :workflow-id="workflowId"
+        :selected-node="selected"
+        :actions="workflowActions"
+        :contexts="contexts"
+        :contracts="contracts"
+        :logs="logs"
+        :model-calls="modelCalls"
+        :decisions="recentDecisions"
+        :context-requests="contextRequests"
+        :disclosures="nodeDisclosures"
+        :external-events="externalEvents"
+        :delivery-artifacts="deliveryArtifacts"
+        :delivery-type="deliveryType"
+        :delivery-status="deliveryStatus"
+        @tab-change="loadPanelData"
+        @update-node="updateSelectedDraft"
+        @save-node="saveNode"
+        @run-node="runNode"
+        @orchestrator-run-node="orchestratorRunNode"
+        @decompose-node="decompose"
+        @skip-node="skipNode"
+        @request-context="showManualRequest = true"
+        @open-model-plunger="openModelPlunger"
+        @check-contracts="checkContracts"
+        @approve-request="approveContextRequest"
+        @reject-request="rejectContextRequest"
+        @resume-orchestrator="resumeAfterContextApproved"
+        @refresh-delivery="loadDelivery"
+        @refresh-quality-gate="loadQualityGate"
+      >
+        <template #diagnostics>
+          <NextStepSuggestion :suggestion="suggestion" @run-action="runSuggestionAction" @refresh="loadSuggestion" />
+        </template>
+        <template #exports>
+          <el-space wrap>
+            <el-button type="primary" @click="handleExport('markdown')">导出 Markdown</el-button>
+            <el-button @click="handleExport('json')">导出 JSON</el-button>
+            <el-button @click="handleExport('development_plan')">项目开发计划</el-button>
+            <el-button @click="handleExport('code_tasks')">代码任务清单</el-button>
+          </el-space>
+        </template>
+      </WorkflowRightPanel>
+    </div>
+
+    <CommandPalette :commands="commands" @run="handleWorkflowAction" />
 
     <el-dialog v-model="showManualRequest" title="手动请求上下文" width="500px">
       <el-form :model="manualReq" label-width="100px">
@@ -206,13 +275,29 @@
       </template>
     </el-dialog>
 
-    <div class="orchestrator-panel" :class="{ collapsed: orchestratorCollapsed }">
-      <div class="panel-header" @click="orchestratorCollapsed = !orchestratorCollapsed">
-        <span>总控智能体状态: {{ agentState?.status || '未激活' }}</span>
-        <el-tag v-if="agentState?.state_json" size="small" type="info" effect="dark" style="margin-left: 10px">
-          Rounds: {{ JSON.parse(agentState.state_json).rounds || 0 }}
+    <div
+      v-if="orchestratorVisible"
+      class="orchestrator-panel"
+      :class="{ collapsed: orchestratorCollapsed }"
+      :style="{ left: `${orchestratorPosition.x}px`, top: `${orchestratorPosition.y}px` }"
+    >
+      <div class="panel-header" @mousedown="startOrchestratorDrag">
+        <span>总控智能体状态: {{ agentStateStatusLabel }}</span>
+        <el-tag v-if="agentState?.status === 'waiting_user'" size="small" type="warning" effect="dark" style="margin-left: 10px">
+          需要操作
         </el-tag>
-        <el-icon><ArrowUp v-if="orchestratorCollapsed" /><ArrowDown v-else /></el-icon>
+        <el-tag v-else-if="agentState?.state_json" size="small" type="info" effect="dark" style="margin-left: 10px">
+          {{ agentStatePhase }}
+        </el-tag>
+        <div class="panel-header-actions">
+          <el-tooltip content="配置总控策略">
+            <el-icon class="setting-icon" @mousedown.stop @click.stop="openOrchestratorConfig"><Setting /></el-icon>
+          </el-tooltip>
+          <el-button text size="small" class="panel-text-btn" @mousedown.stop @click.stop="orchestratorCollapsed = !orchestratorCollapsed">
+            {{ orchestratorCollapsed ? '展开' : '收起' }}
+          </el-button>
+          <el-button text size="small" class="panel-text-btn" @mousedown.stop @click.stop="orchestratorVisible = false">隐藏</el-button>
+        </div>
       </div>
       <div class="panel-body" v-if="!orchestratorCollapsed">
         <div v-for="decision in recentDecisions" :key="decision.id" class="decision-item">
@@ -222,28 +307,51 @@
         </div>
       </div>
     </div>
+    <el-button
+      v-else
+      class="orchestrator-restore"
+      type="primary"
+      size="small"
+      @click="orchestratorVisible = true"
+    >
+      显示总控状态
+    </el-button>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { VueFlow, type Edge, type Node, type NodeDragEvent, type NodeMouseEvent } from '@vue-flow/core'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { Setting } from '@element-plus/icons-vue'
 import { api } from '../api/workbench'
-import type { PromptTemplate, Workflow, WorkflowDetail, WorkflowNode } from '../types'
+import type { ExecutionLog, ExternalEvent, Workflow, WorkflowDetail, WorkflowNode, WorkflowSuggestion } from '../types'
+import WorkflowActionBar from '../components/workflow/WorkflowActionBar.vue'
+import WorkflowRightPanel from '../components/workflow/WorkflowRightPanel.vue'
+import NextStepSuggestion from '../components/workflow/NextStepSuggestion.vue'
+import CommandPalette from '../components/common/CommandPalette.vue'
+import { useWorkflowActions } from '../composables/useWorkflowActions'
 
 interface ProgressSnapshot {
   workflow: Workflow
   nodes: WorkflowNode[]
 }
 
+interface CommandPaletteItem {
+  key: string
+  label: string
+  hint?: string
+  disabled?: boolean
+  reason?: string
+}
+
 import { debounce } from 'lodash-es'
 
 const route = useRoute()
+const router = useRouter()
 const workflowId = Number(route.params.id)
 const detail = ref<WorkflowDetail>()
-const drawer = ref(false)
 const selected = ref<WorkflowNode>()
 const loading = ref(false)
 const runningNode = ref(false)
@@ -251,25 +359,134 @@ const runningWorkflow = ref(false)
 const decomposing = ref(false)
 const sseConnected = ref(false)
 const expandedNodeIds = ref<Set<number>>(new Set())
-const templates = ref<PromptTemplate[]>([])
-const selectedTemplateId = ref<number>()
-const nodeEstimation = ref<any>(null)
 const agentState = ref<any>(null)
 const recentDecisions = ref<any[]>([])
 const orchestratorCollapsed = ref(true)
-const nodeDisclosures = ref([])
-const nodeRequests = ref([])
+const orchestratorVisible = ref(true)
+const orchestratorPosition = ref({ x: Math.max(window.innerWidth - 400, 24), y: Math.max(window.innerHeight - 360, 80) })
+const nodeDisclosures = ref<any[]>([])
+const contexts = ref<any[]>([])
+const contracts = ref<any[]>([])
+const logs = ref<ExecutionLog[]>([])
+const modelCalls = ref<any[]>([])
+const contextRequests = ref<any[]>([])
+const externalEvents = ref<ExternalEvent[]>([])
+const deliveryArtifacts = ref<any[]>([])
+const deliveryType = ref('')
+const deliveryStatus = ref('not_started')
+const lastExternalToken = ref('')
+const lastExternalApiBase = ref('')
+const lastExternalReadOnly = ref(false)
+const lastExternalExpiresAt = ref('')
+const lastExternalScopes = ref<string[]>([])
+const showExternalControlDialog = ref(false)
+const scopePreset = ref('orchestrator')
+const allScopes = ['read_state', 'read_nodes', 'request_context', 'run_node', 'write_output', 'write_artifact', 'lock_contract', 'trigger_delivery', 'trigger_self_optimization', 'trigger_quality_gate', 'admin']
+const readOnlyScopes = ['read_state', 'read_nodes', 'request_context', 'admin']
+const scopePresets: Record<string, string[]> = {
+  readonly: ['read_state', 'read_nodes'],
+  executor: ['read_state', 'read_nodes', 'request_context', 'write_output', 'write_artifact'],
+  orchestrator: ['read_state', 'read_nodes', 'request_context', 'run_node', 'write_output', 'write_artifact', 'trigger_delivery', 'trigger_quality_gate'],
+  admin: ['read_state', 'read_nodes', 'request_context', 'run_node', 'write_output', 'write_artifact', 'lock_contract', 'trigger_delivery', 'trigger_self_optimization', 'trigger_quality_gate', 'admin'],
+}
+const extCtrlForm = ref({
+  read_only: false,
+  external_orchestrator_name: 'External Agent',
+  external_orchestrator_source: 'unknown',
+  external_session_id: '',
+  expires_in_hours: 24,
+  scopes: [...scopePresets.orchestrator],
+})
+const modelPlungerStatus = ref<any>({ ok: true, message: '' })
+const suggestion = ref<WorkflowSuggestion | null>(null)
+const activePanel = ref('node')
 const showManualRequest = ref(false)
 const manualReq = ref({ request_type: 'need_api_contract', target_level: 1, target_key: '', reason: '' })
 let eventSource: EventSource | undefined
 
 const isWorkflowRunning = computed(() => ['running', 'canceling'].includes(detail.value?.workflow.status || ''))
 
-const dependencies = computed(() => {
-  if (!selected.value || !detail.value) return []
-  const edges = detail.value.edges.filter(e => e.target_node_id === selected.value?.id)
-  return edges.map(e => detail.value?.nodes.find(n => n.id === e.source_node_id)).filter(Boolean) as WorkflowNode[]
+const controlModeLabel = computed(() => {
+  const mode = detail.value?.workflow.control_mode || 'web_internal'
+  const map: Record<string, string> = {
+    web_internal: 'Web internal orchestrator',
+    web_external_controlled: 'Web externally controlled',
+    ide_controlled: 'IDE external orchestrator',
+    mcp_controlled: 'MCP external orchestrator',
+    api_controlled: 'API controlled',
+    manual: 'Manual mode',
+  }
+  return map[mode] || mode
 })
+
+const externalToolLabel = computed(() => {
+  const name = detail.value?.workflow.external_orchestrator_name
+  const source = detail.value?.workflow.external_orchestrator_source
+  return name || (source && source !== 'unknown' ? source : '')
+})
+
+const agentStateStatusLabel = computed(() => {
+  const map: Record<string, string> = {
+    idle: '空闲',
+    running: '运行中',
+    planning: '规划中',
+    waiting_user: '等待用户操作',
+    failed: '已失败',
+    completed: '已完成',
+  }
+  return map[agentState.value?.status] || '未激活'
+})
+
+const agentStatePhase = computed(() => {
+  if (!agentState.value?.state_json) return ''
+  try {
+    const parsed = JSON.parse(agentState.value.state_json)
+    return parsed.phase || parsed.rounds ? `Rounds: ${parsed.rounds}` : ''
+  } catch { return '' }
+})
+
+const {
+  actions: workflowActions,
+  failedNodes,
+  pendingRequests
+} = useWorkflowActions({
+  workflow: computed(() => detail.value?.workflow),
+  selectedNode: selected,
+  agentState,
+  modelPlungerStatus,
+  contextRequests,
+  nodes: computed(() => detail.value?.nodes || [])
+})
+
+const commands = computed<CommandPaletteItem[]>(() => [
+  command('runWorkflow', '运行工作流', '从当前状态继续执行'),
+  command('runNode', '运行当前节点', workflowActions.value.runNode.reason),
+  command('viewContexts', '查看上下文', '打开右侧上下文记忆'),
+  command('viewContracts', '查看 API 契约', '打开右侧契约列表'),
+  command('viewLogs', '查看日志', '打开右侧执行日志'),
+  command('viewModelCalls', '查看模型调用', '打开模型调用记录'),
+  command('openModelPlunger', '打开模型马桶塞', '在当前系统中检查模型连接'),
+  command('exportMarkdown', '导出 Markdown', '导出当前工作流结果'),
+  command('exportJSON', '导出 JSON', '导出当前工作流结果'),
+  command('checkContracts', '运行契约检查', '检查上下文契约一致性'),
+  command('requestContext', '请求更多上下文', workflowActions.value.requestContext.reason),
+  command('dashboard', '打开 Dashboard', '跳转系统控制台'),
+  command('decisions', '查看总控决策', '打开右侧总控决策'),
+  command('contextRequests', '查看上下文请求', pendingRequests.value.length ? `${pendingRequests.value.length} 个待处理请求` : '打开右侧上下文请求'),
+  command('disclosures', '查看披露记录', '打开当前节点披露记录'),
+  command('externalEvents', '外部事件', '查看外部工具上报和写回记录')
+])
+
+function command(key: string, label: string, hint?: string): CommandPaletteItem {
+  const state = workflowActions.value[key]
+  return {
+    key,
+    label,
+    hint,
+    disabled: state ? !state.available : false,
+    reason: state?.reason
+  }
+}
 
 const childrenByParent = computed(() => {
   const groups = new Map<number, WorkflowNode[]>()
@@ -297,15 +514,6 @@ const visibleNodeIds = computed(() => {
     if (isVisible(node)) visible.add(node.id)
   }
   return visible
-})
-
-const recommendedTemplates = computed(() => {
-  if (!selected.value) return templates.value
-  const scene = sceneForNodeType(selected.value.node_type)
-  const exact = templates.value.filter(template => template.scene === scene || template.scene === selected.value?.node_type)
-  const general = templates.value.filter(template => template.scene === 'node_run')
-  const rest = templates.value.filter(template => !exact.includes(template) && !general.includes(template))
-  return [...exact, ...general, ...rest]
 })
 
 const flowNodes = computed<Node[]>(() => (detail.value?.nodes || [])
@@ -345,28 +553,24 @@ async function load() {
   try {
     detail.value = await api.workflow(workflowId)
     syncSelected()
+    await loadSuggestion()
   } finally {
     loading.value = false
   }
 }
 
-async function loadTemplates() {
-  templates.value = await api.templates()
-}
-
 function onNodeClick(e: NodeMouseEvent) {
   selected.value = detail.value?.nodes.find(node => String(node.id) === e.node.id)
-  selectedTemplateId.value = recommendedTemplates.value[0]?.id
-  drawer.value = true
-  updateNodeEstimation()
+  activePanel.value = 'node'
   fetchNodeDisclosureInfo()
+  loadSuggestion()
 }
 
 async function fetchNodeDisclosureInfo() {
   if (!selected.value) return
   try {
     nodeDisclosures.value = await api.disclosureLogs(workflowId, selected.value.id)
-    nodeRequests.value = (await api.contextRequests(workflowId)).filter(r => r.node_id === selected.value?.id)
+    contextRequests.value = await api.contextRequests(workflowId)
   } catch (e) {}
 }
 
@@ -377,9 +581,34 @@ async function submitManualRequest() {
     ElMessage.success('请求已提交')
     showManualRequest.value = false
     fetchNodeDisclosureInfo()
-  } catch (err) {
-    ElMessage.error('请求失败: ' + err.response?.data?.error)
+  } catch (err: any) {
+    ElMessage.error('请求失败: ' + (err.response?.data?.error || err.response?.data?.message || err.message))
   }
+}
+
+async function approveContextRequest(requestId: number) {
+  try {
+    await api.approveRequest(workflowId, requestId)
+    await ElMessageBox.alert('请求已批准', '操作成功', { type: 'success' })
+    await loadPanelData('contextRequests')
+    fetchOrchestratorData()
+  } catch (err: any) {
+    ElMessage.error('批准失败: ' + (err.response?.data?.error || err.response?.data?.message || err.message))
+  }
+}
+
+async function rejectContextRequest(requestId: number) {
+  try {
+    await api.rejectRequest(workflowId, requestId)
+    ElMessage.success('请求已拒绝')
+    await loadPanelData('contextRequests')
+  } catch (err: any) {
+    ElMessage.error('拒绝失败: ' + (err.response?.data?.error || err.response?.data?.message || err.message))
+  }
+}
+
+async function resumeAfterContextApproved() {
+  await orchestratorRun()
 }
 
 async function onDragStop(e: NodeDragEvent) {
@@ -402,20 +631,12 @@ function collapseAll() {
   expandedNodeIds.value = new Set()
 }
 
-function applyTemplate() {
-  if (!selected.value || !selectedTemplateId.value) return
-  const template = templates.value.find(item => item.id === selectedTemplateId.value)
-  if (!template) return
-  selected.value.prompt = template.content
-  ElMessage.success('模板已填入 Prompt，保存后生效')
-  updateNodeEstimation()
-}
-
 async function saveNode() {
   if (!selected.value) return
   await api.updateNode(workflowId, selected.value.id, selected.value)
-  ElMessage.success('节点已保存')
+  await ElMessageBox.alert('节点已保存', '操作成功', { type: 'success' })
   await load()
+  await loadPanelData(activePanel.value)
 }
 
 async function runNode() {
@@ -423,8 +644,9 @@ async function runNode() {
   runningNode.value = true
   try {
     selected.value = await api.runNode(workflowId, selected.value.id)
-    ElMessage.success('节点执行完成')
+    await ElMessageBox.alert('节点执行完成', '执行成功', { type: 'success' })
     await load()
+    await Promise.allSettled([loadPanelData('logs'), loadModelCalls(), loadSuggestion()])
   } finally {
     runningNode.value = false
   }
@@ -433,8 +655,9 @@ async function runNode() {
 async function skipNode() {
   if (!selected.value) return
   selected.value = await api.skipNode(workflowId, selected.value.id)
-  ElMessage.success('节点已跳过')
+  await ElMessageBox.alert('节点已跳过', '操作成功', { type: 'success' })
   await load()
+  await loadSuggestion()
 }
 
 async function decompose() {
@@ -445,13 +668,14 @@ async function decompose() {
     expandedNodeIds.value = new Set(expandedNodeIds.value).add(selected.value.id)
     ElMessage.success('拆分完成')
     await load()
+    await loadSuggestion()
   } catch (e: any) {
     const msg = e.response?.data?.message || e.message
     ElMessageBox.alert(msg, '拆分失败', {
       type: 'error',
       confirmButtonText: '确定',
       dangerouslyUseHTMLString: true,
-      customStyle: { maxWidth: '600px' }
+      customStyle: { maxWidth: '800px', wordBreak: 'break-all' }
     })
   } finally {
     decomposing.value = false
@@ -462,11 +686,13 @@ async function runWorkflow() {
   runningWorkflow.value = true
   try {
     await api.runWorkflow(workflowId)
-    ElMessage.success('工作流执行完成')
+    await ElMessageBox.alert('工作流执行完成', '执行成功', { type: 'success' })
     await load()
+    await Promise.allSettled([loadPanelData('logs'), loadModelCalls(), loadSuggestion()])
   } catch (error) {
     ElMessage.warning('工作流已停止或执行失败，请查看节点状态和执行日志')
     await load()
+    await loadSuggestion()
   } finally {
     runningWorkflow.value = false
   }
@@ -480,6 +706,7 @@ async function cancelWorkflow() {
     ElMessage.info('当前没有运行中的工作流')
   }
   await load()
+  await loadSuggestion()
 }
 
 async function handleExport(format: string) {
@@ -516,6 +743,9 @@ function connectEvents() {
     runningWorkflow.value = false
   })
   eventSource.addEventListener('node', event => applyNode(JSON.parse(event.data)))
+  eventSource.addEventListener('external_event', event => {
+    externalEvents.value = [JSON.parse(event.data), ...externalEvents.value].slice(0, 100)
+  })
 }
 
 function applySnapshot(snapshot: ProgressSnapshot) {
@@ -523,6 +753,7 @@ function applySnapshot(snapshot: ProgressSnapshot) {
   detail.value.workflow = snapshot.workflow
   detail.value.nodes = snapshot.nodes
   syncSelected()
+  debouncedRefreshPanel()
 }
 
 function applyNode(node: WorkflowNode) {
@@ -530,7 +761,19 @@ function applyNode(node: WorkflowNode) {
   const index = detail.value.nodes.findIndex(item => item.id === node.id)
   if (index >= 0) detail.value.nodes[index] = node
   if (selected.value?.id === node.id) selected.value = { ...node }
+  debouncedRefreshPanel()
 }
+
+const debouncedRefreshPanel = debounce(async () => {
+  await Promise.allSettled([
+    fetchOrchestratorData(),
+    loadPanelData('contextRequests'),
+    loadPanelData('logs'),
+    loadSuggestion(),
+  ])
+  if (activePanel.value === 'modelCalls') await loadModelCalls()
+  if (activePanel.value === 'disclosures' && selected.value) await fetchNodeDisclosureInfo()
+}, 800)
 
 function syncSelected() {
   if (!selected.value || !detail.value) return
@@ -541,18 +784,38 @@ function syncSelected() {
 async function orchestratorPlan() {
   try {
     const res = await api.orchestratorPlan(workflowId)
-    ElMessage.success(`规划建议: ${res.reason}`)
+    await ElMessageBox.alert(`规划建议: ${res.reason}`, '总控规划', { type: 'info' })
     fetchOrchestratorData()
   } catch (err) {
-    ElMessage.error('总控规划失败')
+    await ElMessageBox.alert('总控规划失败', '错误', { type: 'error' })
   }
 }
 
 async function orchestratorRun() {
-  ElMessage.info('总控全流程运行中...')
-  // Simplified: run entire workflow with orchestrator
-  await api.orchestratorRunWorkflow(workflowId)
-  await load()
+  runningWorkflow.value = true
+  try {
+    await api.orchestratorRunWorkflow(workflowId)
+    await ElMessageBox.alert('总控运行完成', '执行成功', { type: 'success' })
+    await load()
+    await Promise.allSettled([loadPanelData('logs'), fetchOrchestratorData(), loadSuggestion()])
+  } catch (e: any) {
+    const msg = e.response?.data?.error || e.response?.data?.message || e.message || '总控运行失败'
+    if (msg.includes('waiting_user') || msg.includes('等待用户审批')) {
+      ElMessage.warning(msg)
+      await load()
+      await Promise.allSettled([fetchOrchestratorData(), loadPanelData('contextRequests')])
+      openPanel('contextRequests')
+    } else if (msg.includes('已取消')) {
+      ElMessage.info('总控运行已取消')
+      await load()
+    } else {
+      await ElMessageBox.alert(msg, '错误', { type: 'error' })
+      await load()
+      await Promise.allSettled([loadPanelData('logs'), fetchOrchestratorData(), loadSuggestion()])
+    }
+  } finally {
+    runningWorkflow.value = false
+  }
 }
 
 async function orchestratorRunNode() {
@@ -560,11 +823,12 @@ async function orchestratorRunNode() {
   runningNode.value = true
   try {
     await api.orchestratorRunNode(workflowId, selected.value.id)
-    ElMessage.success('总控节点执行完成')
+    await ElMessageBox.alert('总控节点执行完成', '执行成功', { type: 'success' })
     await load()
     fetchOrchestratorData()
+    loadSuggestion()
   } catch (err) {
-    ElMessage.error('总控执行失败')
+    await ElMessageBox.alert('总控执行失败', '错误', { type: 'error' })
   } finally {
     runningNode.value = false
   }
@@ -577,54 +841,292 @@ async function fetchOrchestratorData() {
   } catch (e) {}
 }
 
+async function loadPanelData(tab = activePanel.value) {
+  try {
+    if (tab === 'contexts') contexts.value = await api.contexts(workflowId)
+    if (tab === 'contracts') contracts.value = await api.contracts(workflowId)
+    if (tab === 'logs') logs.value = await api.logs(workflowId)
+    if (tab === 'modelCalls') await loadModelCalls()
+    if (tab === 'decisions') await fetchOrchestratorData()
+    if (tab === 'contextRequests') contextRequests.value = await api.contextRequests(workflowId)
+    if (tab === 'disclosures') await fetchNodeDisclosureInfo()
+    if (tab === 'externalEvents') externalEvents.value = await api.externalEvents(workflowId)
+    if (tab === 'delivery') await loadDelivery()
+    if (tab === 'qualityGate') await loadQualityGate()
+  } catch (e: any) {
+    await ElMessageBox.alert(e.response?.data?.message || e.response?.data?.error || '面板数据加载失败', '警告', { type: 'warning' })
+  }
+}
+
+async function loadEmbeddedData() {
+  await Promise.allSettled([
+    loadPanelData('contexts'),
+    loadPanelData('contracts'),
+    loadPanelData('logs'),
+    loadPanelData('contextRequests'),
+    loadPanelData('externalEvents'),
+    loadPanelData('delivery'),
+    fetchOrchestratorData(),
+    checkModelPlunger()
+  ])
+}
+
+async function loadModelCalls() {
+  try {
+    modelCalls.value = await api.mpLogs({
+      workflow_id: workflowId,
+      node_id: selected.value?.id || undefined
+    })
+  } catch (e: any) {
+    modelCalls.value = []
+    modelPlungerStatus.value = { ok: false, message: e.response?.data?.message || e.message || '模型马桶塞不可用' }
+  }
+}
+
+async function loadDelivery() {
+  try {
+    const info = await api.workflowArtifacts(workflowId)
+    deliveryArtifacts.value = info.artifacts || []
+    deliveryType.value = info.delivery_type || ''
+    deliveryStatus.value = info.delivery_status || 'not_started'
+  } catch {
+    deliveryArtifacts.value = []
+  }
+}
+
+async function loadQualityGate() {
+  // QualityGatePanel handles its own data loading internally
+  // This function exists as an external refresh trigger
+}
+
+async function checkModelPlunger() {
+  try {
+    await api.mpHealth()
+    modelPlungerStatus.value = { ok: true, message: 'ok' }
+  } catch (e: any) {
+    modelPlungerStatus.value = { ok: false, message: e.response?.data?.message || e.message || '模型马桶塞不可用' }
+  }
+}
+
+async function loadSuggestion() {
+  if (!detail.value) return
+  try {
+    suggestion.value = await api.suggestNextAction(workflowId, selected.value?.id)
+  } catch (e) {
+    suggestion.value = null
+  }
+}
+
+function openPanel(tab: string) {
+  activePanel.value = tab
+  loadPanelData(tab)
+}
+
+function updateSelectedDraft(patch: Partial<WorkflowNode>) {
+  if (!selected.value) return
+  selected.value = { ...selected.value, ...patch }
+}
+
+async function handleWorkflowAction(key: string) {
+  if (key === 'runWorkflow') return orchestratorRun()
+  if (key === 'cancelWorkflow') return cancelWorkflow()
+  if (key === 'continueFailed') return runWorkflow()
+  if (key === 'runNode') return runNode()
+  if (key === 'decomposeNode') return decompose()
+  if (key === 'skipNode') return skipNode()
+  if (key === 'requestContext') {
+    if (!selected.value) return ElMessageBox.alert('请先选择节点', '提示', { type: 'info' })
+    showManualRequest.value = true
+    return
+  }
+  if (key === 'viewContexts') return openPanel('contexts')
+  if (key === 'viewContracts') return openPanel('contracts')
+  if (key === 'viewLogs') return openPanel('logs')
+  if (key === 'viewModelCalls') return openPanel('modelCalls')
+  if (key === 'decisions') return openPanel('decisions')
+  if (key === 'contextRequests') return openPanel('contextRequests')
+  if (key === 'disclosures') return openPanel('disclosures')
+  if (key === 'externalEvents') return openPanel('externalEvents')
+  if (key === 'checkContracts') return checkContracts()
+  if (key === 'checkModelPlunger') return checkModelPlunger()
+  if (key === 'openModelPlunger') return openModelPlunger()
+  if (key === 'exportMarkdown') return handleExport('markdown')
+  if (key === 'exportJSON') return handleExport('json')
+  if (key === 'refresh') {
+    await load()
+    await loadEmbeddedData()
+    return
+  }
+  if (key === 'dashboard') return router.push('/dashboard')
+}
+
+async function runSuggestionAction(action: string) {
+  const failed = detail.value?.nodes.find(node => node.status === 'failed')
+  if (action === 'run_workflow') return runWorkflow()
+  if (action === 'run_selected_node') return runNode()
+  if (action === 'retry_failed_node' && failed) {
+    selected.value = { ...failed }
+    activePanel.value = 'node'
+    return runNode()
+  }
+  if (action === 'run_first_pending_node') {
+    const first = detail.value?.nodes.find(node => node.status === 'pending')
+    if (first) {
+      selected.value = { ...first }
+      activePanel.value = 'node'
+      return runNode()
+    }
+  }
+  if (action === 'open_context_panel') return openPanel('contexts')
+  if (action === 'open_contract_panel') return openPanel('contracts')
+  if (action === 'open_logs_panel') return openPanel('logs')
+  if (action === 'open_context_requests_panel') return openPanel('contextRequests')
+  if (action === 'open_node_panel') return openPanel('node')
+  if (action === 'open_model_plunger') return openModelPlunger()
+  if (action === 'run_contract_check') return checkContracts()
+  if (action === 'export_markdown') return handleExport('markdown')
+  if (action === 'export_json') return handleExport('json')
+}
+
+function onReadOnlyChange(val: string | number | boolean) {
+  if (val) {
+    extCtrlForm.value.scopes = extCtrlForm.value.scopes.filter(s => readOnlyScopes.includes(s))
+    if (extCtrlForm.value.scopes.length === 0) {
+      extCtrlForm.value.scopes = ['read_state', 'read_nodes']
+    }
+  }
+}
+
+function onPresetChange(val: string | number | boolean | undefined) {
+  const preset = String(val || 'orchestrator')
+  if (preset !== 'custom') {
+    extCtrlForm.value.scopes = [...(scopePresets[preset] || scopePresets.orchestrator)]
+  }
+  if (extCtrlForm.value.read_only) {
+    extCtrlForm.value.scopes = extCtrlForm.value.scopes.filter(s => readOnlyScopes.includes(s))
+  }
+}
+
+function formatExpiry(expiry: string): string {
+  if (!expiry) return ''
+  try {
+    const d = new Date(expiry)
+    return d.toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
+  } catch { return expiry }
+}
+
+async function submitExternalControl() {
+  try {
+    const payload: any = {
+      read_only: extCtrlForm.value.read_only,
+      external_orchestrator_name: extCtrlForm.value.external_orchestrator_name,
+      external_orchestrator_source: extCtrlForm.value.external_orchestrator_source,
+      external_session_id: extCtrlForm.value.external_session_id,
+      expires_in_hours: extCtrlForm.value.expires_in_hours,
+      scopes: extCtrlForm.value.scopes,
+    }
+    const res = await api.enableExternalControl(workflowId, payload)
+    lastExternalToken.value = res.token
+    lastExternalApiBase.value = res.api_base
+    lastExternalReadOnly.value = res.read_only
+    lastExternalExpiresAt.value = res.expires_at
+    lastExternalScopes.value = res.scopes || []
+    showExternalControlDialog.value = false
+    await load()
+    await loadPanelData('externalEvents')
+    ElMessage.success('External control token generated')
+  } catch (e: any) {
+    ElMessage.error(e.response?.data?.message || 'Failed to enable external control')
+  }
+}
+
+async function revokeExternalControl() {
+  await api.revokeExternalControl(workflowId)
+  lastExternalToken.value = ''
+  lastExternalApiBase.value = ''
+  await load()
+  await loadPanelData('externalEvents')
+  ElMessage.success('External control revoked')
+}
+
+async function copyExternalInfo() {
+  const text = [
+    `API base: ${lastExternalApiBase.value || `/api/external/workflows/${workflowId}`}`,
+    `Authorization: Bearer ${lastExternalToken.value}`,
+    `Read-only: ${lastExternalReadOnly.value}`,
+    `Scopes: ${lastExternalScopes.value.join(', ')}`,
+    `Expires: ${lastExternalExpiresAt.value}`,
+    '',
+    'Endpoints:',
+    'State: GET /state',
+    'Nodes: GET /nodes',
+    'Context request: POST /context/request',
+    'Run node: POST /nodes/:node_id/run',
+    'Write output: POST /nodes/:node_id/output',
+    'Events: POST /events',
+    'Delivery: POST /delivery/package',
+  ].join('\n')
+  await navigator.clipboard.writeText(text)
+  ElMessage.success('External API info copied')
+}
+
+async function checkContracts() {
+  try {
+    const res = await api.checkContracts(workflowId)
+    await ElMessageBox.alert(`契约检查完成：${res.status || 'ok'}`, '检查完成', { type: 'success' })
+    activePanel.value = 'contracts'
+    await Promise.allSettled([load(), loadPanelData('contracts'), loadSuggestion()])
+  } catch (e: any) {
+    await ElMessageBox.alert(e.response?.data?.message || e.response?.data?.error || '契约检查失败', '检查失败', { type: 'error' })
+  }
+}
+
+function openModelPlunger() {
+  router.push('/model-plunger')
+}
+
+function openOrchestratorConfig() {
+  router.push({
+    path: '/orchestrator',
+    query: {
+      workflow_id: String(workflowId),
+      node_id: selected.value?.id ? String(selected.value.id) : undefined,
+    },
+  })
+}
+
 function formatDate(dateStr: string) {
   if (!dateStr) return ''
   return new Date(dateStr).toLocaleTimeString()
 }
 
-const updateNodeEstimation = debounce(async () => {
-  if (!selected.value || !detail.value) return
-  try {
-    const providerId = detail.value.workflow.model_provider_id
-    const providers = await api.providers()
-    const provider = providers.find(p => p.id === providerId)
-    nodeEstimation.value = await api.estimateToken({
-      model: provider?.default_model,
-      messages: [
-        { role: 'system', content: 'You are a helpful assistant.' },
-        { role: 'user', content: `Prompt: ${selected.value.prompt}\nInput: ${selected.value.input}` }
-      ],
-      task_type: 'node_run'
-    })
-  } catch (e) {
-    console.error('Node token estimation failed', e)
+function startOrchestratorDrag(event: MouseEvent) {
+  if ((event.target as HTMLElement).closest('button, .el-icon')) return
+  const startX = event.clientX
+  const startY = event.clientY
+  const initial = { ...orchestratorPosition.value }
+
+  const move = (e: MouseEvent) => {
+    const nextX = initial.x + e.clientX - startX
+    const nextY = initial.y + e.clientY - startY
+    orchestratorPosition.value = {
+      x: Math.min(window.innerWidth - 380, Math.max(16, nextX)),
+      y: Math.min(window.innerHeight - 80, Math.max(56, nextY)),
+    }
   }
-}, 500)
 
-function onNodeParamsChange() {
-  updateNodeEstimation()
-}
-
-function sceneForNodeType(nodeType: string) {
-  const map: Record<string, string> = {
-    code_generation: 'code_generation',
-    video_script: 'video_script_generation',
-    video_script_generation: 'video_script_generation',
-    image_prompt: 'image_prompt_generation',
-    image_prompt_generation: 'image_prompt_generation',
-    test_case_generation: 'test_case_generation',
-    review: 'review_summary',
-    summary: 'review_summary'
+  const up = () => {
+    window.removeEventListener('mousemove', move)
+    window.removeEventListener('mouseup', up)
   }
-  return map[nodeType] || 'node_run'
-}
 
-function templateLabel(template: PromptTemplate) {
-  return `${template.name} / ${template.scene} / ${template.version}`
+  window.addEventListener('mousemove', move)
+  window.addEventListener('mouseup', up)
 }
 
 onMounted(async () => {
-  await Promise.all([load(), loadTemplates(), fetchOrchestratorData()])
+  await Promise.all([load(), fetchOrchestratorData()])
+  await loadEmbeddedData()
   connectEvents()
 })
 
@@ -636,6 +1138,7 @@ onUnmounted(() => eventSource?.close())
   height: calc(100vh - 40px);
   display: flex;
   flex-direction: column;
+  gap: 10px;
 }
 
 .canvas-toolbar {
@@ -656,6 +1159,101 @@ onUnmounted(() => eventSource?.close())
   position: relative;
 }
 
+.canvas-workspace {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  gap: 0;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  overflow: hidden;
+  background: #fff;
+}
+
+.canvas-workspace .flow-wrap {
+  border: none;
+  border-radius: 0;
+  min-height: 0;
+}
+
+.canvas-status-alert {
+  flex: 0 0 auto;
+}
+
+.external-control-strip {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  border: 1px solid #dbe3ef;
+  border-radius: 8px;
+  background: #f8fafc;
+  color: #1f2937;
+}
+
+.strip-info {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.external-muted {
+  margin-left: 8px;
+  color: #64748b;
+  font-size: 12px;
+}
+
+.external-unspecified {
+  color: #94a3b8;
+  font-style: italic;
+}
+
+.external-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.token-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.token-line code {
+  max-width: 720px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.token-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.token-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.form-hint {
+  margin-left: 8px;
+  color: #909399;
+  font-size: 12px;
+}
+
+.canvas-suggestion {
+  flex: 0 0 auto;
+}
+
 .canvas-empty-guide {
   position: absolute;
   top: 50%;
@@ -668,11 +1266,25 @@ onUnmounted(() => eventSource?.close())
 .node-card {
   width: 240px;
   min-height: 120px;
-  padding: 12px;
-  border-radius: 8px;
-  border: 1px solid #dcdfe6;
+  padding: 0;
+  border-radius: 10px;
+  border: 1px solid #e2e8f0;
   background: #fff;
-  box-shadow: 0 4px 14px rgb(31 45 61 / 8%);
+  box-shadow: 0 4px 14px rgb(31 45 61 / 6%);
+  display: flex;
+  overflow: hidden;
+  transition: all 0.2s;
+}
+
+.status-indicator {
+  width: 6px;
+  flex: 0 0 auto;
+  background: #cbd5e1;
+}
+
+.node-content {
+  flex: 1;
+  padding: 12px;
 }
 
 .node-title-row {
@@ -685,11 +1297,12 @@ onUnmounted(() => eventSource?.close())
 .node-card h4 {
   margin: 0 0 8px;
   font-size: 15px;
+  color: #1e293b;
 }
 
 .node-card p {
   margin: 0 0 10px;
-  color: #606266;
+  color: #64748b;
   font-size: 12px;
   line-height: 1.5;
 }
@@ -697,91 +1310,129 @@ onUnmounted(() => eventSource?.close())
 .node-toggle {
   width: 24px;
   height: 24px;
-  border: 1px solid #dcdfe6;
+  border: 1px solid #e2e8f0;
   border-radius: 6px;
   background: #fff;
   cursor: pointer;
   line-height: 20px;
+  color: #64748b;
 }
 
 .node-meta {
   display: flex;
   justify-content: space-between;
-  color: #909399;
-  font-size: 12px;
+  color: #94a3b8;
+  font-size: 11px;
 }
 
+.status-running .status-indicator {
+  background: #3b82f6;
+}
 .status-running {
-  border-color: #409eff;
+  border-color: #3b82f6;
+  box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.1);
 }
 
+.status-completed .status-indicator {
+  background: #10b981;
+}
 .status-completed {
-  border-color: #67c23a;
+  border-color: #10b981;
 }
 
+.status-failed .status-indicator {
+  background: #ef4444;
+}
 .status-failed {
-  border-color: #f56c6c;
+  border-color: #ef4444;
+}
+
+.status-pending .status-indicator {
+  background: #f87171; /* Objective red-ish for uncompleted */
+}
+.status-pending {
+  border-color: #fca5a5;
 }
 
 .status-skipped {
-  border-color: #e6a23c;
-  opacity: 0.75;
+  border-color: #e2e8f0;
+  opacity: 0.6;
+}
+.status-skipped .status-indicator {
+  background: #94a3b8;
+}
+
+.status-blocked .status-indicator {
+  background: #64748b;
 }
 .status-blocked {
-  border-color: #909399;
-  background: #f4f4f5;
-  opacity: 0.7;
+  border-color: #94a3b8;
+  background: #f8fafc;
+}
+
+.status-waiting_user .status-indicator {
+  background: #f59e0b;
+}
+.status-waiting_user {
+  border-color: #f59e0b;
+}
+
+.canvas-progress-overlay {
+  position: absolute;
+  top: 20px;
+  left: 20px;
+  width: 280px;
+  padding: 12px 16px;
+  background: rgba(255, 255, 255, 0.95);
+  backdrop-filter: blur(8px);
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.08);
+  z-index: 100;
+}
+
+.progress-info {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.progress-info .label {
+  font-size: 13px;
+  font-weight: 600;
+  color: #475569;
+}
+
+.progress-info .percentage {
+  font-size: 16px;
+  font-weight: 700;
+  color: #3b82f6;
+}
+
+.main-progress {
+  border-radius: 5px;
+  overflow: hidden;
 }
 
 .muted {
   color: #909399;
 }
-.node-token-estimate {
-  font-size: 12px;
-  color: #606266;
-  background: #f0f2f5;
-  padding: 6px 10px;
-  border-radius: 4px;
-}
-.node-token-estimate strong {
-  color: #409eff;
-}
-
-.output-summary {
-  margin-top: 20px;
-  padding: 12px;
-  background: #fdf6ec;
-  border-left: 4px solid #e6a23c;
-  border-radius: 4px;
-}
-
-.output-summary h4 {
-  margin: 0 0 8px 0;
-  font-size: 14px;
-}
-
-.output-summary p {
-  margin: 0;
-  font-size: 13px;
-  color: #64748b;
-}
 
 .orchestrator-panel {
   position: fixed;
-  bottom: 0;
-  right: 20px;
   width: 360px;
   background: #fff;
   border: 1px solid #dcdfe6;
-  border-bottom: none;
-  border-radius: 12px 12px 0 0;
-  box-shadow: 0 -4px 12px rgba(0, 0, 0, 0.1);
+  border-radius: 12px;
+  box-shadow: 0 12px 28px rgba(15, 23, 42, 0.16);
   z-index: 1000;
   transition: all 0.3s;
 }
 
 .orchestrator-panel.collapsed {
-  transform: translateY(calc(100% - 40px));
+  height: 40px;
+  overflow: hidden;
 }
 
 .panel-header {
@@ -794,12 +1445,44 @@ onUnmounted(() => eventSource?.close())
   background: #1e293b;
   color: #fff;
   border-radius: 12px 12px 0 0;
+  user-select: none;
+  cursor: move;
+}
+
+.panel-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.panel-text-btn {
+  color: #dbeafe;
+  padding: 2px 4px;
+}
+.panel-text-btn:hover {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.12);
+}
+.setting-icon {
+  font-size: 16px;
+  color: #94a3b8;
+  transition: color 0.2s;
+}
+.setting-icon:hover {
+  color: #3b82f6;
 }
 
 .panel-body {
   max-height: 300px;
   overflow-y: auto;
   padding: 12px;
+}
+
+.orchestrator-restore {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 1000;
+  box-shadow: 0 10px 24px rgba(37, 99, 235, 0.22);
 }
 
 .decision-item {
@@ -822,3 +1505,4 @@ onUnmounted(() => eventSource?.close())
   align-self: flex-end;
 }
 </style>
+

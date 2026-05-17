@@ -1,6 +1,6 @@
 import { http, unwrap } from './http'
 import axios from 'axios'
-import type { ExecutionLog, ModelProvider, PromptTemplate, Workflow, WorkflowDetail, WorkflowNode } from '../types'
+import type { DeliveryInfo, ExecutionLog, ExternalEvent, ModelProvider, PromptTemplate, Workflow, WorkflowDetail, WorkflowNode, WorkflowSuggestion } from '../types'
 
 const authHttp = axios.create({ timeout: 15000 })
 
@@ -15,6 +15,7 @@ export const api = {
   runWorkflow: (id: number) => unwrap(http.post(`/workflows/${id}/run`)),
   cancelWorkflow: (id: number) => unwrap<{ canceled: boolean }>(http.post(`/workflows/${id}/cancel`)),
   exportWorkflow: (id: number, format = 'markdown') => http.get(`/workflows/${id}/export?format=${format}`, { responseType: 'text' }),
+  suggestNextAction: (id: number, selectedNodeId?: number) => unwrap<WorkflowSuggestion>(http.post(`/workflows/${id}/suggest-next-action`, { selected_node_id: selectedNodeId || 0 })),
   updateNode: (workflowId: number, nodeId: number, payload: Partial<WorkflowNode>) => unwrap<WorkflowNode>(http.put(`/workflows/${workflowId}/nodes/${nodeId}`, payload)),
   updatePosition: (workflowId: number, nodeId: number, x: number, y: number) => unwrap(http.put(`/workflows/${workflowId}/nodes/${nodeId}/position`, { x_position: x, y_position: y })),
   runNode: (workflowId: number, nodeId: number) => unwrap<WorkflowNode>(http.post(`/workflows/${workflowId}/nodes/${nodeId}/run`)),
@@ -27,6 +28,7 @@ export const api = {
   testProvider: (id: number) => unwrap(http.post(`/model-providers/${id}/test`)),
   generateConfig: (id: number, tool: string) => unwrap<{ config: string }>(http.post(`/model-providers/${id}/generate-config`, { tool })),
   logs: (workflowId?: number) => unwrap<ExecutionLog[]>(http.get('/execution-logs', { params: { workflow_id: workflowId || undefined } })),
+  nodeLogs: (workflowId: number, nodeId: number) => unwrap<ExecutionLog[]>(http.get(`/workflows/${workflowId}/nodes/${nodeId}/execution-logs`)),
   templates: () => unwrap<PromptTemplate[]>(http.get('/prompt-templates')),
   createTemplate: (payload: Partial<PromptTemplate>) => unwrap<PromptTemplate>(http.post('/prompt-templates', payload)),
   updateTemplate: (id: number, payload: Partial<PromptTemplate>) => unwrap<PromptTemplate>(http.put(`/prompt-templates/${id}`, payload)),
@@ -54,6 +56,23 @@ export const api = {
   orchestratorRunNode: (workflowId: number, nodeId: number) => unwrap<any>(http.post(`/workflows/${workflowId}/nodes/${nodeId}/orchestrator-run`)),
   orchestratorDecisions: (workflowId: number) => unwrap<any[]>(http.get(`/workflows/${workflowId}/orchestrator-decisions`)),
   agentState: (workflowId: number) => unwrap<any>(http.get(`/workflows/${workflowId}/agent-state`)),
+  updateOrchestratorConfig: (workflowId: number, payload: any) => unwrap<Workflow>(http.put(`/workflows/${workflowId}/orchestrator-config`, payload)),
+  enableExternalControl: (workflowId: number, payload: any) => unwrap<{ token: string; expires_at: string; api_base: string; read_only: boolean; scopes: string[] }>(http.post(`/workflows/${workflowId}/external-control/enable`, payload)),
+  revokeExternalControl: (workflowId: number) => unwrap<{ revoked: boolean }>(http.post(`/workflows/${workflowId}/external-control/revoke`)),
+  externalEvents: (workflowId: number) => unwrap<ExternalEvent[]>(http.get(`/workflows/${workflowId}/external-events`)),
+  workflowArtifacts: (workflowId: number) => unwrap<DeliveryInfo>(http.get(`/workflows/${workflowId}/artifacts`)),
+
+  // Version History APIs
+  listNodeOutputVersions: (workflowId: number, nodeId: number) => unwrap<any[]>(http.get(`/workflows/${workflowId}/nodes/${nodeId}/output-versions`)),
+  rollbackNodeOutput: (workflowId: number, nodeId: number, versionId: number, payload?: any) => unwrap<any>(http.post(`/workflows/${workflowId}/nodes/${nodeId}/output-versions/${versionId}/rollback`, payload || {})),
+  listArtifactVersions: (artifactId: number) => unwrap<any[]>(http.get(`/artifacts/${artifactId}/versions`)),
+  rollbackArtifact: (artifactId: number, versionId: number, payload?: any) => unwrap<any>(http.post(`/artifacts/${artifactId}/versions/${versionId}/rollback`, payload || {})),
+
+  // Quality Gate APIs
+  runQualityGate: (workflowId: number) => unwrap<{ result: any; issues: any[] }>(http.post(`/workflows/${workflowId}/quality-gate/run`)),
+  getLatestQualityGate: (workflowId: number) => unwrap<{ result: any; issues: any[] }>(http.get(`/workflows/${workflowId}/quality-gate/latest`)),
+  getQualityGateIssues: (workflowId: number) => unwrap<{ issues: any[] }>(http.get(`/workflows/${workflowId}/quality-gate/issues`)),
+  forceQualityGate: (workflowId: number, payload: { result_id?: number; reason: string }) => unwrap<{ force_passed: boolean }>(http.post(`/workflows/${workflowId}/quality-gate/force`, payload)),
 
   // Progressive Disclosure APIs
   minimalContext: (workflowId: number, nodeId: number) => unwrap<any>(http.post(`/workflows/${workflowId}/nodes/${nodeId}/context/minimal`)),
@@ -62,4 +81,15 @@ export const api = {
   contextRequests: (workflowId: number) => unwrap<any[]>(http.get(`/workflows/${workflowId}/context-requests`)),
   approveRequest: (workflowId: number, requestId: number) => unwrap<any>(http.post(`/workflows/${workflowId}/context-requests/${requestId}/approve`)),
   rejectRequest: (workflowId: number, requestId: number) => unwrap<any>(http.post(`/workflows/${workflowId}/context-requests/${requestId}/reject`)),
+  orchestratorRunWorkflow: (workflowId: number) => unwrap<any>(http.post(`/workflows/${workflowId}/orchestrator-run`)),
+
+  // Model Plunger Proxy APIs
+  mpHealth: () => unwrap<any>(http.get('/model-plunger/health')),
+  mpProviders: () => unwrap<any[]>(http.get('/model-plunger/providers')),
+  mpModels: (providerId: string) => unwrap<any[]>(http.get(`/model-plunger/providers/${providerId}/models`)),
+  mpTest: (providerId: string, payload: any) => unwrap<any>(http.post(`/model-plunger/providers/${providerId}/test`, payload)),
+  mpSelectModel: (payload: any) => unwrap<any>(http.post('/model-plunger/models/select', payload)),
+  mpChat: (payload: any) => unwrap<any>(http.post('/model-plunger/chat/completions', payload)),
+  mpGenerateConfig: (payload: any) => unwrap<any>(http.post('/model-plunger/config/generate', payload)),
+  mpLogs: (params?: any) => unwrap<any[]>(http.get('/model-plunger/model-call-logs', { params })),
 }

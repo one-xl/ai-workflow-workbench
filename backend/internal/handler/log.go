@@ -38,3 +38,19 @@ func (h *Handler) ListWorkflowExecutionLogs(c *gin.Context) {
 	h.Service.DB.Where("workflow_id = ?", id).Order("created_at desc").Find(&items)
 	response.OK(c, items)
 }
+
+func (h *Handler) ListNodeExecutionLogs(c *gin.Context) {
+	workflowID, _ := paramUint(c, "id")
+	nodeID, _ := paramUint(c, "node_id")
+	uID := userID(c)
+
+	var workflow model.Workflow
+	if err := h.Service.DB.Where("id = ? AND user_id = ?", workflowID, uID).First(&workflow).Error; err != nil {
+		response.Error(c, 403, "无权访问该节点日志")
+		return
+	}
+
+	var items []model.ExecutionLog
+	h.Service.DB.Where("workflow_id = ? AND node_id = ?", workflowID, nodeID).Order("created_at desc").Find(&items)
+	response.OK(c, items)
+}

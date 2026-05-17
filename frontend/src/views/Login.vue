@@ -15,7 +15,7 @@
             <el-form-item label="密码">
               <el-input v-model="form.password" type="password" placeholder="请输入密码" show-password />
             </el-form-item>
-            <el-button type="primary" native-type="submit" :loading="loading" class="full-width">登录</el-button>
+            <el-button type="primary" native-type="button" :loading="loading" class="full-width" @click="submit">登录</el-button>
           </el-form>
         </el-tab-pane>
         
@@ -27,7 +27,7 @@
             <el-form-item label="密码">
               <el-input v-model="form.password" type="password" placeholder="设置密码" show-password />
             </el-form-item>
-            <el-button type="success" native-type="submit" :loading="loading" class="full-width">注册并登录</el-button>
+            <el-button type="success" native-type="button" :loading="loading" class="full-width" @click="submit">注册并登录</el-button>
           </el-form>
         </el-tab-pane>
       </el-tabs>

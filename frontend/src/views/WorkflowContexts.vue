@@ -124,11 +124,11 @@ import axios from 'axios'
 
 const route = useRoute()
 const workflowId = route.params.id
-const contexts = ref([])
+const contexts = ref<any[]>([])
 const filterType = ref('all')
 const filterLevel = ref<number | null>(null)
 const dialogVisible = ref(false)
-const currentCtx = ref({ context_type: 'global', scope: 'global', key: '', value_json: '{}', is_locked: false, disclosure_level: 0, importance: 5, module: '', summary: '', tags: '' })
+const currentCtx = ref<any>({ context_type: 'global', scope: 'global', key: '', value_json: '{}', is_locked: false, disclosure_level: 0, importance: 5, module: '', summary: '', tags: '' })
 const lockReason = ref('')
 
 const fetchContexts = async () => {
@@ -151,27 +151,27 @@ const filteredContexts = computed(() => {
   return list
 })
 
-const getTypeTag = (type) => {
-  const map = {
+const getTypeTag = (type: string): 'success' | 'warning' | 'info' | 'danger' => {
+  const map: Record<string, 'success' | 'warning' | 'info' | 'danger'> = {
     global: 'info',
     api_contract: 'success',
     database_schema: 'warning',
-    naming_rule: 'primary'
+    naming_rule: 'info'
   }
-  return map[type] || ''
+  return map[type] || 'info'
 }
 
 const handleAdd = () => {
-  currentCtx.value = { context_type: 'global', scope: 'global', key: '', value_json: '{}', is_locked: false }
+  currentCtx.value = { context_type: 'global', scope: 'global', key: '', value_json: '{}', is_locked: false, disclosure_level: 0, importance: 5, module: '', summary: '', tags: '' }
   dialogVisible.value = true
 }
 
-const viewDetail = (row) => {
+const viewDetail = (row: any) => {
   currentCtx.value = { ...row }
   dialogVisible.value = true
 }
 
-const toggleLock = async (row) => {
+const toggleLock = async (row: any) => {
   if (row.is_locked) {
     const { value: reason } = await ElMessageBox.prompt('请输入解锁原因', '解锁契约', {
       inputPattern: /.+/,
@@ -208,7 +208,7 @@ const saveContext = async () => {
     ElMessage.success('保存成功')
     dialogVisible.value = false
     fetchContexts()
-  } catch (err) {
+  } catch (err: any) {
     ElMessage.error(err.response?.data?.error || '保存失败')
   }
 }

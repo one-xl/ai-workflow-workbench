@@ -15,6 +15,10 @@ type Config struct {
 	AESSecret         string
 	JWTSecret         string
 	LLMTimeoutSeconds int
+	ModelPlungerMode           string
+	ModelPlungerBaseURL        string
+	ModelPlungerAPIKey         string
+	ModelPlungerTimeoutSeconds int
 }
 
 func Load() Config {
@@ -27,6 +31,10 @@ func Load() Config {
 		AESSecret:         env("AES_SECRET", "change-me-to-a-32-byte-secret-key"),
 		JWTSecret:         env("JWT_SECRET", "jwt-secret-key-123"),
 		LLMTimeoutSeconds: envInt("LLM_TIMEOUT_SECONDS", 90),
+		ModelPlungerMode:           env("MODEL_PLUNGER_MODE", "disabled"),
+		ModelPlungerBaseURL:        env("MODEL_PLUNGER_BASE_URL", "http://localhost:8090"),
+		ModelPlungerAPIKey:         env("MODEL_PLUNGER_API_KEY", ""),
+		ModelPlungerTimeoutSeconds: envInt("MODEL_PLUNGER_TIMEOUT_SECONDS", 60),
 	}
 }
 

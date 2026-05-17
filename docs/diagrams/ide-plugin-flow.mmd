@@ -1,0 +1,54 @@
+sequenceDiagram
+    participant User as VS Code 用户
+    participant Plugin as VS Code 插件
+    participant API as External Control API
+    participant WB as Workbench Backend
+    participant Web as Web Canvas
+
+    User->>Plugin: Configure Connection<br/>(baseUrl, workflowId, token)
+    Plugin->>API: GET /state (验证连接)
+    API-->>Plugin: workflow state
+
+    loop 定时刷新 (默认 10s)
+        Plugin->>API: GET /state
+        API-->>Plugin: workflow state
+        Plugin->>API: GET /nodes
+        API-->>Plugin: nodes list
+        Plugin->>API: GET /external-events
+        API-->>Plugin: events list
+        Plugin-->>User: 更新侧边栏树视图
+    end
+
+    User->>Plugin: 选中文本 → Write Selection to Node Output
+    Plugin-->>User: Quick Pick 选择目标节点
+    User->>Plugin: 选择节点 #3
+    Plugin->>API: POST /nodes/3/output
+    Note right of Plugin: generated_by: vscode-workbench-companion<br/>executor_type: external_agent
+    API->>WB: 保存 output + artifacts
+    WB->>WB: 保存 NodeOutputVersion 快照
+    WB->>WB: 契约检查
+    WB->>Plugin: 200 OK
+    Plugin->>API: POST /events (external_completed)
+    Plugin-->>User: "已回写到节点 #3"
+    WB->>Web: SSE 推送
+    Web-->>User: Web 画布实时更新
+
+    User->>Plugin: Write Current File as Artifact
+    Plugin-->>User: Quick Pick 选择目标节点
+    User->>Plugin: 选择节点 #4
+    Plugin->>API: POST /nodes/4/output
+    Note right of Plugin: artifacts: [{<br/>  artifact_type: "code_file",<br/>  title: "handler.go",<br/>  content_text: "..."}]
+    API->>WB: 保存 artifact
+    WB-->>Plugin: 200 OK
+    Plugin-->>User: "已将文件作为 artifact 回写"
+
+    User->>Plugin: Show Quality Gate
+    Plugin->>API: GET /quality-gate/latest
+    API-->>Plugin: result + issues
+    Plugin-->>User: Modal 显示质量门禁结果
+
+    User->>Plugin: Package Delivery
+    Plugin->>API: POST /delivery/package
+    API->>WB: delivery_status = packaged
+    WB-->>Plugin: 200 OK
+    Plugin-->>User: "交付打包已触发"

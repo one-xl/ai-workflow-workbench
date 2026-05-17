@@ -34,15 +34,44 @@ func (h *Handler) UpdateNode(c *gin.Context) {
 		response.Error(c, 404, "节点不存在")
 		return
 	}
-	var req model.WorkflowNode
+	var req map[string]interface{}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.Error(c, 400, err.Error())
 		return
 	}
-	h.Service.DB.Model(&node).Updates(map[string]interface{}{
-		"title": req.Title, "description": req.Description, "prompt": req.Prompt,
-		"input": req.Input, "status": req.Status, "output": req.Output,
-	})
+	updates := map[string]interface{}{}
+	for jsonKey, dbKey := range map[string]string{
+		"title":                      "title",
+		"description":                "description",
+		"prompt":                     "prompt",
+		"input":                      "input",
+		"status":                     "status",
+		"output":                     "output",
+		"output_summary":             "output_summary",
+		"context_digest":             "context_digest",
+		"contract_check_result_json": "contract_check_result_json",
+		"preferred_provider_id":      "preferred_provider_id",
+		"preferred_model_item_id":    "preferred_model_item_id",
+		"orchestrator_agent_label":   "orchestrator_agent_label",
+		"executor_type":              "executor_type",
+		"executor_source":            "executor_source",
+		"external_executor_name":     "external_executor_name",
+		"external_task_id":           "external_task_id",
+		"external_trace_id":          "external_trace_id",
+		"generated_by":               "generated_by",
+		"output_origin":              "output_origin",
+		"output_validation_status":   "output_validation_status",
+		"artifact_type":              "artifact_type",
+		"expected_delivery_type":     "expected_delivery_type",
+	} {
+		if value, ok := req[jsonKey]; ok {
+			updates[dbKey] = value
+		}
+	}
+	if len(updates) > 0 {
+		h.Service.DB.Model(&node).Updates(updates)
+	}
+	h.Service.DB.First(&node, nodeID)
 	response.OK(c, node)
 }
 

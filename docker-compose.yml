@@ -6,10 +6,15 @@ services:
       DB_DSN: /data/workbench.db
       AES_SECRET: change-me-to-a-32-byte-secret-key
       LLM_TIMEOUT_SECONDS: 90
+      MODEL_PLUNGER_MODE: remote
+      MODEL_PLUNGER_BASE_URL: http://model-plunger-backend:8090
+      MODEL_PLUNGER_API_KEY: change-me-in-production
     volumes:
       - backend-data:/data
     ports:
       - "8080:8080"
+    depends_on:
+      - model-plunger-backend
 
   frontend:
     build: ./frontend
@@ -18,6 +23,24 @@ services:
     ports:
       - "5173:80"
 
+  model-plunger-backend:
+    build:
+      context: ../../model-plunger
+      dockerfile: Dockerfile
+    command: >
+      sh -c "cp -n .env.example apps/api/.env
+      && npm run db:generate --workspace apps/api
+      && npm run db:push --workspace apps/api
+      && npm run db:seed:common --workspace apps/api
+      && npm run dev --workspace apps/api"
+    ports:
+      - "8090:8090"
+    environment:
+      PORT: 8090
+      INTERNAL_API_TOKEN: change-me-in-production
+      ALLOW_INTERNAL_CALLS: "true"
+      DATABASE_URL: file:/app/apps/api/prisma/dev.db
+      CORS_ALLOWED_ORIGINS: http://localhost:5173,http://localhost:8080
+
 volumes:
   backend-data:
-

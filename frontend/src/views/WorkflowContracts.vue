@@ -68,9 +68,9 @@ import axios from 'axios'
 
 const route = useRoute()
 const workflowId = route.params.id
-const contracts = ref([])
+const contracts = ref<any[]>([])
 const historyVisible = ref(false)
-const currentHistory = ref([])
+const currentHistory = ref<any[]>([])
 
 const fetchContracts = async () => {
   try {
@@ -94,7 +94,7 @@ const runConsistencyCheck = async () => {
   }
 }
 
-const formatJSON = (jsonStr) => {
+const formatJSON = (jsonStr: string) => {
   try {
     return JSON.stringify(JSON.parse(jsonStr), null, 2)
   } catch (e) {
@@ -102,11 +102,11 @@ const formatJSON = (jsonStr) => {
   }
 }
 
-const formatDate = (dateStr) => {
+const formatDate = (dateStr: string) => {
   return new Date(dateStr).toLocaleString()
 }
 
-const viewHistory = async (contract) => {
+const viewHistory = async (contract: any) => {
   // We'll need an endpoint for this, or just filter from a general history
   // For now, let's assume we can fetch it
   historyVisible.value = true

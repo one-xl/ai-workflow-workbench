@@ -41,11 +41,15 @@ const loading = ref(false)
 const tagType = (s: string) => s === 'completed' ? 'success' : s === 'failed' ? 'danger' : s === 'running' ? 'primary' : 'info'
 async function load() { loading.value = true; try { items.value = await api.workflows() } finally { loading.value = false } }
 async function remove(id: number) {
-  await ElMessageBox.confirm('确认删除该工作流和执行日志？', '删除确认')
-  await api.deleteWorkflow(id)
-  ElMessage.success('已删除')
-  load()
+  try {
+    await ElMessageBox.confirm('确认删除该工作流和执行日志？', '删除确认', { type: 'warning' })
+    await api.deleteWorkflow(id)
+    ElMessage.success('已删除')
+    load()
+  } catch (e: any) {
+    if (e === 'cancel' || e === 'close') return
+    ElMessage.error(e.response?.data?.message || e.response?.data?.error || e.message || '删除失败')
+  }
 }
 onMounted(load)
 </script>
-

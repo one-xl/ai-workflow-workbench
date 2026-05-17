@@ -60,8 +60,8 @@ import { api } from '../api/workbench'
 const route = useRoute()
 const workflowId = Number(route.params.id)
 const activeTab = ref('disclosures')
-const disclosures = ref([])
-const requests = ref([])
+const disclosures = ref<any[]>([])
+const requests = ref<any[]>([])
 
 const fetchData = async () => {
   try {
@@ -74,20 +74,20 @@ const fetchData = async () => {
   }
 }
 
-const formatDate = (dateStr) => new Date(dateStr).toLocaleString()
+const formatDate = (dateStr: string) => new Date(dateStr).toLocaleString()
 
-const getStatusTag = (status) => {
-  const map = { pending: 'warning', approved: 'success', rejected: 'danger', fulfilled: 'info' }
-  return map[status] || ''
+const getStatusTag = (status: string): 'success' | 'warning' | 'info' | 'danger' => {
+  const map: Record<string, 'success' | 'warning' | 'info' | 'danger'> = { pending: 'warning', approved: 'success', rejected: 'danger', fulfilled: 'info' }
+  return map[status] || 'info'
 }
 
-const handleApprove = async (id) => {
+const handleApprove = async (id: number) => {
   await api.approveRequest(workflowId, id)
   ElMessage.success('已批准')
   fetchData()
 }
 
-const handleReject = async (id) => {
+const handleReject = async (id: number) => {
   await api.rejectRequest(workflowId, id)
   ElMessage.success('已拒绝')
   fetchData()

@@ -88,6 +88,47 @@
         <el-button type="success" size="large" @click="$router.push(`/workflows/${result.workflow.id}`)">确认并进入画布</el-button>
       </div>
     </div>
+
+    <el-dialog v-model="choiceDialog" title="新建工作流" width="600px" center custom-class="premium-dialog">
+      <div class="choice-container">
+        <div class="choice-card" @click="handleChoice('direct')">
+          <el-icon class="choice-icon"><document-add /></el-icon>
+          <h3>直接新建</h3>
+          <p>从空白需求开始，由 AI 自动拆解任务</p>
+        </div>
+        <div class="choice-card primary" @click="handleChoice('template')">
+          <el-icon class="choice-icon"><collection /></el-icon>
+          <h3>选择模板</h3>
+          <p>从预设的高质量工作流模板导入</p>
+        </div>
+      </div>
+    </el-dialog>
+
+    <el-dialog v-model="templateDialog" title="选择工作流模板" width="1000px" custom-class="premium-dialog">
+      <div class="template-toolbar">
+        <el-switch v-model="demoMode" active-text="离线演示模式" inactive-text="正常导入" />
+      </div>
+      <div class="template-picker" v-loading="templatesLoading">
+        <div v-for="t in templates" :key="t.id" class="template-option" @click="importFromTemplate(t)">
+          <div class="template-icon">{{ t.icon }}</div>
+          <div class="template-main">
+            <h3>{{ t.title }}</h3>
+            <p>{{ t.description }}</p>
+            <div class="template-meta">
+              <el-tag size="small" type="info">{{ t.category }}</el-tag>
+              <el-tag size="small" :type="diffColor(t.difficulty)">{{ diffLabel(t.difficulty) }}</el-tag>
+            </div>
+          </div>
+          <el-button type="primary" size="small" :loading="importingTemplateId === t.id" @click.stop="importFromTemplate(t)">
+            使用模板
+          </el-button>
+        </div>
+      </div>
+      <el-empty v-if="!templatesLoading && templates.length === 0" description="暂无可用模板" />
+      <template #footer>
+        <el-button @click="templateDialog = false">取消</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -95,7 +136,7 @@
 import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { InfoFilled, Check, CircleCheck, Loading, CircleCloseFilled } from '@element-plus/icons-vue'
+import { InfoFilled, Check, CircleCheck, Loading, CircleCloseFilled, DocumentAdd, Collection } from '@element-plus/icons-vue'
 import { api } from '../api/workbench'
 import type { ModelProvider, WorkflowDetail } from '../types'
 import { debounce } from 'lodash-es'
@@ -110,6 +151,12 @@ const estimation = ref<any>(null)
 const autoJump = ref(true)
 const thinkingSteps = ['正在理解您的项目需求...', '正在分析任务依赖关系...', '正在构建最优工作流拓扑...', '正在保存并部署工作流...']
 const currentStep = ref(0)
+const templateDialog = ref(false)
+const choiceDialog = ref(false)
+const templates = ref<any[]>([])
+const templatesLoading = ref(false)
+const importingTemplateId = ref<number | null>(null)
+const demoMode = ref(false)
 
 let thinkingTimer: any = null
 function startThinking() {
@@ -167,12 +214,59 @@ function onParamsChange() {
   updateEstimation()
 }
 
+async function askTemplateChoice() {
+  choiceDialog.value = true
+}
+
+function handleChoice(type: 'direct' | 'template') {
+  choiceDialog.value = false
+  if (type === 'template') {
+    templateDialog.value = true
+    loadTemplates()
+  }
+}
+
+async function loadTemplates() {
+  if (templates.value.length > 0 || templatesLoading.value) return
+  templatesLoading.value = true
+  try {
+    templates.value = await api.workflowTemplates()
+  } catch (e: any) {
+    ElMessage.error(e.response?.data?.message || '模板加载失败')
+  } finally {
+    templatesLoading.value = false
+  }
+}
+
+async function importFromTemplate(template: any) {
+  importingTemplateId.value = template.id
+  try {
+    const res = await api.importTemplate(template.id, demoMode.value)
+    ElMessage.success(`已导入「${template.title}」`)
+    templateDialog.value = false
+    router.push(`/workflows/${res.workflow.id}`)
+  } catch (e: any) {
+    ElMessage.error(e.response?.data?.message || '导入失败')
+  } finally {
+    importingTemplateId.value = null
+  }
+}
+
+function diffColor(d: string) {
+  return d === 'beginner' ? 'success' : d === 'advanced' ? 'danger' : 'warning'
+}
+
+function diffLabel(d: string) {
+  return d === 'beginner' ? '入门' : d === 'advanced' ? '进阶' : '中级'
+}
+
 onMounted(async () => {
   providers.value = await api.providers()
   if (providers.value.length > 0) {
     modelProviderId.value = providers.value[0].id
     updateEstimation()
   }
+  askTemplateChoice()
 })
 </script>
 
@@ -221,6 +315,96 @@ onMounted(async () => {
 }
 .is-loading {
   animation: rotating 2s linear infinite;
+}
+.template-toolbar {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 14px;
+}
+.template-picker {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
+  gap: 12px;
+  min-height: 140px;
+}
+.template-option {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: border-color 0.2s, box-shadow 0.2s, transform 0.2s;
+}
+.template-option:hover {
+  border-color: #409eff;
+  box-shadow: 0 8px 20px rgba(15, 23, 42, 0.08);
+  transform: translateY(-1px);
+}
+.template-icon {
+  font-size: 30px;
+  line-height: 1;
+  text-align: center;
+}
+.template-main h3 {
+  margin: 0 0 6px;
+  font-size: 15px;
+}
+.template-main p {
+  margin: 0 0 10px;
+  color: #64748b;
+  font-size: 13px;
+  line-height: 1.45;
+}
+.template-meta {
+  display: flex;
+  gap: 8px;
+}
+.choice-container {
+  display: flex;
+  gap: 20px;
+  padding: 20px 0;
+}
+.choice-card {
+  flex: 1;
+  padding: 30px 20px;
+  border: 2px solid #e5e7eb;
+  border-radius: 12px;
+  text-align: center;
+  cursor: pointer;
+  transition: all 0.3s;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+.choice-card:hover {
+  border-color: #409eff;
+  background: #f0f7ff;
+  transform: translateY(-5px);
+  box-shadow: 0 10px 25px rgba(64, 158, 255, 0.1);
+}
+.choice-card.primary {
+  background: #f0f7ff;
+  border-color: #409eff;
+}
+.choice-card .choice-icon {
+  font-size: 48px;
+  color: #64748b;
+}
+.choice-card.primary .choice-icon {
+  color: #409eff;
+}
+.choice-card h3 {
+  margin: 0;
+  font-size: 18px;
+}
+.choice-card p {
+  margin: 0;
+  color: #64748b;
+  font-size: 14px;
 }
 @keyframes rotating {
   from { transform: rotate(0deg); }

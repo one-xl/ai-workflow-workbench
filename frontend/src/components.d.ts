@@ -7,6 +7,8 @@ export {}
 /* prettier-ignore */
 declare module 'vue' {
   export interface GlobalComponents {
+    AgentConnectDialog: typeof import('./components/workflow/AgentConnectDialog.vue')['default']
+    CodingModeView: typeof import('./components/workflow/CodingModeView.vue')['default']
     CommandPalette: typeof import('./components/common/CommandPalette.vue')['default']
     DeliveryCenter: typeof import('./components/workflow/DeliveryCenter.vue')['default']
     ElAlert: typeof import('element-plus/es')['ElAlert']
@@ -56,11 +58,13 @@ declare module 'vue' {
     ElTimeline: typeof import('element-plus/es')['ElTimeline']
     ElTimelineItem: typeof import('element-plus/es')['ElTimelineItem']
     ElTooltip: typeof import('element-plus/es')['ElTooltip']
+    MediaModeView: typeof import('./components/workflow/MediaModeView.vue')['default']
     NextStepSuggestion: typeof import('./components/workflow/NextStepSuggestion.vue')['default']
     NodeControlPanel: typeof import('./components/workflow/NodeControlPanel.vue')['default']
     QualityGatePanel: typeof import('./components/workflow/QualityGatePanel.vue')['default']
     RouterLink: typeof import('vue-router')['RouterLink']
     RouterView: typeof import('vue-router')['RouterView']
+    StatusOverviewView: typeof import('./components/workflow/StatusOverviewView.vue')['default']
     WorkflowActionBar: typeof import('./components/workflow/WorkflowActionBar.vue')['default']
     WorkflowRightPanel: typeof import('./components/workflow/WorkflowRightPanel.vue')['default']
   }

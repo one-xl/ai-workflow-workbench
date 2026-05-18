@@ -43,9 +43,17 @@ func Register(r *gin.Engine, svc *service.Service) {
 		api.GET("/workflows/:id/progress", h.GetProgress)
 		api.GET("/workflows/:id/events", h.WorkflowEvents)
 		api.GET("/workflows/:id/export", h.ExportWorkflow)
+		api.GET("/workflows/:id/display-summary", h.GetWorkflowDisplaySummary)
+		api.POST("/workflows/:id/display-mode", h.UpdateWorkflowDisplayMode)
+		api.GET("/workflows/:id/artifact-tree", h.GetWorkflowArtifactTree)
+		api.GET("/workflows/:id/media-preview", h.GetWorkflowMediaPreview)
 		api.POST("/workflows/:id/external-control/enable", h.EnableExternalControl)
 		api.POST("/workflows/:id/external-control/revoke", h.RevokeExternalControl)
 		api.GET("/workflows/:id/external-events", h.ListExternalEvents)
+
+		// Agent Connection
+		api.POST("/workflows/:id/external-agent/connect-prompt", h.GenerateConnectPrompt)
+		api.POST("/workflows/:id/external-agent/connection-code", h.CreateConnectionCode)
 
 		api.GET("/workflows/:id/nodes", h.ListNodes)
 		api.GET("/workflows/:id/nodes/:node_id", h.GetNode)
@@ -54,9 +62,18 @@ func Register(r *gin.Engine, svc *service.Service) {
 		api.POST("/workflows/:id/nodes/:node_id/decompose", h.DecomposeNode)
 		api.POST("/workflows/:id/nodes/:node_id/run", h.RunNode)
 		api.POST("/workflows/:id/nodes/:node_id/skip", h.SkipNode)
+		api.DELETE("/workflows/:id/nodes/:node_id", h.DeleteNode)
 		api.GET("/workflows/:id/nodes/:node_id/execution-logs", h.ListNodeExecutionLogs)
 		api.GET("/workflows/:id/nodes/:node_id/output-versions", h.ListNodeOutputVersions)
 		api.POST("/workflows/:id/nodes/:node_id/output-versions/:version_id/rollback", h.RollbackNodeOutput)
+		api.GET("/workflows/:id/nodes/:node_id/inputs", h.ListNodeInputs)
+
+		// Edge CRUD
+		api.GET("/workflows/:id/edges", h.ListEdges)
+		api.POST("/workflows/:id/edges", h.CreateEdge)
+		api.GET("/workflows/:id/edges/:edge_id", h.GetEdge)
+		api.PATCH("/workflows/:id/edges/:edge_id", h.UpdateEdge)
+		api.DELETE("/workflows/:id/edges/:edge_id", h.DeleteEdge)
 
 		api.GET("/model-providers", h.ListProviders)
 		api.POST("/model-providers", h.CreateProvider)
@@ -132,6 +149,18 @@ func Register(r *gin.Engine, svc *service.Service) {
 
 	external := r.Group("/api/external")
 	{
+		// Workflow entry & creation
+		external.POST("/workflow-entry", h.WorkflowEntry)
+		external.POST("/workflows/create-from-prompt", h.CreateFromPrompt)
+		external.POST("/workflows/create-custom", h.CreateCustomWorkflow)
+		external.POST("/agent-connections/exchange", h.ExchangeConnectionCode)
+
+		// Telemetry (lightweight progress reporting)
+		external.POST("/workflows/:id/telemetry/progress", h.TelemetryProgress)
+		external.POST("/workflows/:id/telemetry/complete", h.TelemetryComplete)
+		external.POST("/workflows/:id/attach-agent", h.AttachAgent)
+
+		// Existing external control endpoints
 		external.GET("/workflows/:id/state", h.ExternalWorkflowState)
 		external.GET("/workflows/:id/nodes", h.ExternalWorkflowNodes)
 		external.GET("/workflows/:id/nodes/:node_id", h.ExternalWorkflowNode)
@@ -150,5 +179,14 @@ func Register(r *gin.Engine, svc *service.Service) {
 		external.POST("/workflows/:id/nodes/:node_id/output-versions/:version_id/rollback", h.ExternalRollbackNodeOutput)
 		external.POST("/workflows/:id/artifacts/:artifact_id/versions/:version_id/rollback", h.ExternalRollbackArtifact)
 		external.GET("/workflows/:id/artifacts", h.ExternalGetDeliveryArtifacts)
+
+		// Node deletion & Edge CRUD (external)
+		external.DELETE("/workflows/:id/nodes/:node_id", h.DeleteNode)
+		external.GET("/workflows/:id/edges", h.ListEdges)
+		external.POST("/workflows/:id/edges", h.CreateEdge)
+		external.GET("/workflows/:id/edges/:edge_id", h.GetEdge)
+		external.PATCH("/workflows/:id/edges/:edge_id", h.UpdateEdge)
+		external.DELETE("/workflows/:id/edges/:edge_id", h.DeleteEdge)
+		external.GET("/workflows/:id/nodes/:node_id/inputs", h.ListNodeInputs)
 	}
 }

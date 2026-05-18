@@ -30,7 +30,7 @@ $Services += @(
     Name = "workflow-backend"
     Title = "AI Workflow Backend :8080"
     WorkDir = Join-Path $Root "backend"
-    Command = "go run ./cmd/server"
+    Command = '$env:GOCACHE = Join-Path (Get-Location) ".gocache"; New-Item -ItemType Directory -Force -Path $env:GOCACHE | Out-Null; go run ./cmd/server'
     Port = 8080
     Health = "http://127.0.0.1:8080/health"
     Url = "http://localhost:8080/health"

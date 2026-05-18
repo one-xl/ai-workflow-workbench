@@ -52,6 +52,16 @@ type Workflow struct {
 	AllowExternalSelfOptimization     bool       `json:"allow_external_self_optimization" gorm:"default:false"`
 	DeliveryType                      string     `json:"delivery_type" gorm:"size:80"`
 	DeliveryStatus                    string     `json:"delivery_status" gorm:"size:80;default:not_started;index"`
+	DisplayMode                       string     `json:"display_mode" gorm:"size:40;default:auto;index"`
+	AgentControlStyle                 string     `json:"agent_control_style" gorm:"size:40;default:orchestrator;index"`
+	TaskType                          string     `json:"task_type" gorm:"size:40;index"`
+	Complexity                        string     `json:"complexity" gorm:"size:40;index"`
+	TemplateName                      string     `json:"template_name" gorm:"size:80"`
+	ComplexityReason                  string     `json:"complexity_reason" gorm:"type:text"`
+	DeliveryOpenMode                  string     `json:"delivery_open_mode" gorm:"size:40;default:none;index"`
+	LocalWorkspacePath                string     `json:"local_workspace_path" gorm:"size:500"`
+	ExternalWorkspacePath             string     `json:"external_workspace_path" gorm:"size:500"`
+	ResultPreviewMode                 string     `json:"result_preview_mode" gorm:"size:60"`
 	ExternalControlTokenHash          string     `json:"-" gorm:"type:text"`
 	ExternalControlScopes             string     `json:"external_control_scopes" gorm:"type:text"`
 	ExternalControlEnabled            bool       `json:"external_control_enabled" gorm:"default:false;index"`
@@ -70,6 +80,12 @@ type WorkflowNode struct {
 	Description             string    `json:"description" gorm:"type:text"`
 	NodeType                string    `json:"node_type" gorm:"size:80;index"`
 	Level                   int       `json:"level"`
+	Depth                   int       `json:"depth" gorm:"default:0"`
+	SortOrder               int       `json:"sort_order" gorm:"default:0"`
+	IsGroup                 bool      `json:"is_group" gorm:"default:false"`
+	ChildCount              int       `json:"child_count" gorm:"default:0"`
+	SplitStatus             string    `json:"split_status" gorm:"size:40;default:not_split"`
+	SplitReason             string    `json:"split_reason" gorm:"type:text"`
 	Status                  string    `json:"status" gorm:"size:40;index"`
 	Prompt                  string    `json:"prompt" gorm:"type:text"`
 	Input                   string    `json:"input" gorm:"type:text"`
@@ -99,20 +115,45 @@ type WorkflowNode struct {
 	ExternalTraceID         string    `json:"external_trace_id" gorm:"size:160;index"`
 	GeneratedBy             string    `json:"generated_by" gorm:"size:120;index"`
 	OutputOrigin            string    `json:"output_origin" gorm:"size:80;index"`
-	OutputValidationStatus  string    `json:"output_validation_status" gorm:"size:80;default:not_checked;index"`
-	ArtifactType            string    `json:"artifact_type" gorm:"size:80;index"`
-	ExpectedDeliveryType    string    `json:"expected_delivery_type" gorm:"size:80;index"`
-	CreatedAt               time.Time `json:"created_at"`
-	UpdatedAt               time.Time `json:"updated_at"`
+	OutputValidationStatus  string     `json:"output_validation_status" gorm:"size:80;default:not_checked;index"`
+	ArtifactType            string     `json:"artifact_type" gorm:"size:80;index"`
+	ExpectedDeliveryType    string     `json:"expected_delivery_type" gorm:"size:80;index"`
+	InputDirty              bool       `json:"input_dirty" gorm:"default:false"`
+	DirtyReason             string     `json:"dirty_reason" gorm:"type:text"`
+	BlockedReason           string     `json:"blocked_reason" gorm:"type:text"`
+	DeletedAt               *time.Time `json:"deleted_at" gorm:"index"`
+	DisabledAt              *time.Time `json:"disabled_at"`
+	DeleteReason            string     `json:"delete_reason" gorm:"type:text"`
+	CreatedAt               time.Time  `json:"created_at"`
+	UpdatedAt               time.Time  `json:"updated_at"`
 }
 
 type WorkflowEdge struct {
-	ID           uint      `json:"id" gorm:"primaryKey"`
-	WorkflowID   uint      `json:"workflow_id" gorm:"index"`
-	SourceNodeID uint      `json:"source_node_id" gorm:"index"`
-	TargetNodeID uint      `json:"target_node_id" gorm:"index"`
-	EdgeType     string    `json:"edge_type" gorm:"size:50;default:dependency"`
-	CreatedAt    time.Time `json:"created_at"`
+	ID              uint       `json:"id" gorm:"primaryKey"`
+	WorkflowID      uint       `json:"workflow_id" gorm:"index"`
+	SourceNodeID    uint       `json:"source_node_id" gorm:"index"`
+	TargetNodeID    uint       `json:"target_node_id" gorm:"index"`
+	EdgeType        string     `json:"edge_type" gorm:"size:50;default:data_dependency;index"`
+	DataMappingJSON string     `json:"data_mapping_json" gorm:"type:text"`
+	Required        bool       `json:"required" gorm:"default:true"`
+	ConditionJSON   string     `json:"condition_json" gorm:"type:text"`
+	Status          string     `json:"status" gorm:"size:40;default:active;index"`
+	DeletedAt       *time.Time `json:"deleted_at" gorm:"index"`
+	CreatedAt       time.Time  `json:"created_at"`
+	UpdatedAt       time.Time  `json:"updated_at"`
+}
+
+type NodeInputSnapshot struct {
+	ID                uint      `json:"id" gorm:"primaryKey"`
+	WorkflowID        uint      `json:"workflow_id" gorm:"index"`
+	NodeID            uint      `json:"node_id" gorm:"index"`
+	SourceNodeID      uint      `json:"source_node_id" gorm:"index"`
+	EdgeID            uint      `json:"edge_id" gorm:"index"`
+	InputType         string    `json:"input_type" gorm:"size:80"`
+	InputKey          string    `json:"input_key" gorm:"size:120"`
+	InputSummary      string    `json:"input_summary" gorm:"type:text"`
+	InputPayloadJSON  string    `json:"input_payload_json" gorm:"type:text"`
+	CreatedAt         time.Time `json:"created_at"`
 }
 
 type ExecutionLog struct {
@@ -151,23 +192,23 @@ type PromptTemplate struct {
 }
 
 type Artifact struct {
-	ID              uint      `json:"id" gorm:"primaryKey"`
-	UserID          uint      `json:"user_id" gorm:"index"`
-	WorkflowID      uint      `json:"workflow_id" gorm:"index"`
-	NodeID          *uint     `json:"node_id" gorm:"index"`
-	Name            string    `json:"name" gorm:"size:200;not null"`
-	ArtifactType    string    `json:"artifact_type" gorm:"size:80;index"` // code_file, code_patch, code_zip, readme, api_doc, database_design, deployment_doc, test_case, image, video, prompt, negative_prompt, shot_prompt, storyboard, video_script, voiceover, document, markdown, json, pdf
-	Content         string    `json:"content" gorm:"type:text"`
-	ContentJSON     string    `json:"content_json" gorm:"type:text"`
-	Format          string    `json:"format" gorm:"size:40"` // markdown, python, javascript, json, plain, go, diff
-	Source          string    `json:"source" gorm:"size:80;index"`
-	GeneratedBy     string    `json:"generated_by" gorm:"size:120;index"`
-	ExecutorType    string    `json:"executor_type" gorm:"size:80;index"`
-	PreviewURL      string    `json:"preview_url" gorm:"size:500"`
-	DownloadURL     string    `json:"download_url" gorm:"size:500"`
-	ExternalTraceID string    `json:"external_trace_id" gorm:"size:160;index"`
-	ValidationStatus string   `json:"validation_status" gorm:"size:40;default:not_checked"`
-	CreatedAt       time.Time `json:"created_at"`
+	ID               uint      `json:"id" gorm:"primaryKey"`
+	UserID           uint      `json:"user_id" gorm:"index"`
+	WorkflowID       uint      `json:"workflow_id" gorm:"index"`
+	NodeID           *uint     `json:"node_id" gorm:"index"`
+	Name             string    `json:"name" gorm:"size:200;not null"`
+	ArtifactType     string    `json:"artifact_type" gorm:"size:80;index"`
+	Content          string    `json:"content" gorm:"type:text"`
+	ContentJSON      string    `json:"content_json" gorm:"type:text"`
+	Format           string    `json:"format" gorm:"size:40"`
+	Source           string    `json:"source" gorm:"size:80;index"`
+	GeneratedBy      string    `json:"generated_by" gorm:"size:120;index"`
+	ExecutorType     string    `json:"executor_type" gorm:"size:80;index"`
+	PreviewURL       string    `json:"preview_url" gorm:"size:500"`
+	DownloadURL      string    `json:"download_url" gorm:"size:500"`
+	ExternalTraceID  string    `json:"external_trace_id" gorm:"size:160;index"`
+	ValidationStatus string    `json:"validation_status" gorm:"size:40;default:not_checked"`
+	CreatedAt        time.Time `json:"created_at"`
 }
 
 type ExternalEvent struct {
@@ -186,16 +227,15 @@ type ExternalEvent struct {
 	CreatedAt       time.Time `json:"created_at"`
 }
 
-// WorkflowTemplate is a built-in reusable workflow blueprint
 type WorkflowTemplate struct {
 	ID          uint      `json:"id" gorm:"primaryKey"`
 	UserID      uint      `json:"user_id" gorm:"index"`
-	Slug        string    `json:"slug" gorm:"size:80;index"` // Removed uniqueIndex to avoid collisions between users
+	Slug        string    `json:"slug" gorm:"size:80;index"`
 	Title       string    `json:"title" gorm:"size:200;not null"`
 	Description string    `json:"description" gorm:"type:text"`
 	Category    string    `json:"category" gorm:"size:80;index"`
 	Icon        string    `json:"icon" gorm:"size:40"`
-	Difficulty  string    `json:"difficulty" gorm:"size:40"` // beginner, intermediate, advanced
+	Difficulty  string    `json:"difficulty" gorm:"size:40"`
 	Tags        string    `json:"tags" gorm:"size:255"`
 	IsBuiltIn   bool      `json:"is_built_in" gorm:"default:true"`
 	CreatedAt   time.Time `json:"created_at"`
@@ -212,7 +252,7 @@ type TemplateNode struct {
 	Level           int    `json:"level"`
 	Prompt          string `json:"prompt" gorm:"type:text"`
 	Input           string `json:"input" gorm:"type:text"`
-	DemoOutput      string `json:"demo_output" gorm:"type:text"` // pre-filled output for offline demo
+	DemoOutput      string `json:"demo_output" gorm:"type:text"`
 	OrderIndex      int    `json:"order_index"`
 	EstimatedTokens int    `json:"estimated_tokens"`
 	MaxOnceSolvable bool   `json:"max_once_solvable"`
@@ -251,7 +291,7 @@ type ContextReference struct {
 	WorkflowID uint      `json:"workflow_id" gorm:"index"`
 	NodeID     uint      `json:"node_id" gorm:"index"`
 	ContextID  uint      `json:"context_id" gorm:"index"`
-	Role       string    `json:"role" gorm:"size:80"` // required, optional, locked, generated, dependency
+	Role       string    `json:"role" gorm:"size:80"`
 	CreatedAt  time.Time `json:"created_at"`
 }
 
@@ -270,7 +310,7 @@ type OrchestratorDecision struct {
 	ID                      uint      `json:"id" gorm:"primaryKey"`
 	WorkflowID              uint      `json:"workflow_id" gorm:"index"`
 	NodeID                  *uint     `json:"node_id" gorm:"index"`
-	DecisionType            string    `json:"decision_type" gorm:"size:80;index"` // run_node, need_more_context, contract_conflict, decompose_node, retry_node, skip_node, stop_workflow
+	DecisionType            string    `json:"decision_type" gorm:"size:80;index"`
 	RequiredContextJSON     string    `json:"required_context_json" gorm:"type:text"`
 	SelectedModelProviderID *uint     `json:"selected_model_provider_id"`
 	ExecutionStrategy       string    `json:"execution_strategy" gorm:"type:text"`
@@ -290,7 +330,7 @@ type AgentState struct {
 	WorkflowID    uint      `json:"workflow_id" gorm:"index"`
 	CurrentNodeID *uint     `json:"current_node_id" gorm:"index"`
 	StateJSON     string    `json:"state_json" gorm:"type:text"`
-	Status        string    `json:"status" gorm:"size:80;index"` // idle, planning, running, waiting_user, failed, completed
+	Status        string    `json:"status" gorm:"size:80;index"`
 	LastDecision  string    `json:"last_decision" gorm:"type:text"`
 	CreatedAt     time.Time `json:"created_at"`
 	UpdatedAt     time.Time `json:"updated_at"`
@@ -303,89 +343,107 @@ type ContextDisclosureLog struct {
 	ContextID        uint      `json:"context_id" gorm:"index"`
 	DisclosureLevel  int       `json:"disclosure_level"`
 	DisclosureReason string    `json:"disclosure_reason" gorm:"type:text"`
-	RequestedBy      string    `json:"requested_by" gorm:"size:80"` // system, orchestrator, user, contract_checker
+	RequestedBy      string    `json:"requested_by" gorm:"size:80"`
 	CreatedAt        time.Time `json:"created_at"`
 }
 
 type NodeOutputVersion struct {
-	ID             uint      `json:"id" gorm:"primaryKey"`
-	WorkflowID     uint      `json:"workflow_id" gorm:"index"`
-	NodeID         uint      `json:"node_id" gorm:"index"`
-	Version        int       `json:"version" gorm:"index"`
-	Output         string    `json:"output" gorm:"type:text"`
-	OutputSummary  string    `json:"output_summary" gorm:"type:text"`
-	ContextDigest  string    `json:"context_digest" gorm:"type:text"`
-	ExecutorType   string    `json:"executor_type" gorm:"size:80"`
-	GeneratedBy    string    `json:"generated_by" gorm:"size:120"`
-	OutputOrigin   string    `json:"output_origin" gorm:"size:80"`
-	ExternalTraceID string  `json:"external_trace_id" gorm:"size:160"`
-	RestoredFrom   *uint     `json:"restored_from" gorm:"index"`
-	RestoreReason  string    `json:"restore_reason" gorm:"type:text"`
-	CreatedAt      time.Time `json:"created_at"`
-}
-
-type ArtifactVersion struct {
 	ID              uint      `json:"id" gorm:"primaryKey"`
 	WorkflowID      uint      `json:"workflow_id" gorm:"index"`
-	ArtifactID      uint      `json:"artifact_id" gorm:"index"`
-	NodeID          *uint     `json:"node_id" gorm:"index"`
+	NodeID          uint      `json:"node_id" gorm:"index"`
 	Version         int       `json:"version" gorm:"index"`
-	Name            string    `json:"name" gorm:"size:200"`
-	ArtifactType    string    `json:"artifact_type" gorm:"size:80"`
-	Content         string    `json:"content" gorm:"type:text"`
-	ContentJSON     string    `json:"content_json" gorm:"type:text"`
-	Format          string    `json:"format" gorm:"size:40"`
-	Source          string    `json:"source" gorm:"size:80"`
-	GeneratedBy     string    `json:"generated_by" gorm:"size:120"`
+	Output          string    `json:"output" gorm:"type:text"`
+	OutputSummary   string    `json:"output_summary" gorm:"type:text"`
+	ContextDigest   string    `json:"context_digest" gorm:"type:text"`
 	ExecutorType    string    `json:"executor_type" gorm:"size:80"`
-	PreviewURL      string    `json:"preview_url" gorm:"size:500"`
-	DownloadURL     string    `json:"download_url" gorm:"size:500"`
+	GeneratedBy     string    `json:"generated_by" gorm:"size:120"`
+	OutputOrigin    string    `json:"output_origin" gorm:"size:80"`
 	ExternalTraceID string    `json:"external_trace_id" gorm:"size:160"`
-	ValidationStatus string   `json:"validation_status" gorm:"size:40"`
 	RestoredFrom    *uint     `json:"restored_from" gorm:"index"`
 	RestoreReason   string    `json:"restore_reason" gorm:"type:text"`
 	CreatedAt       time.Time `json:"created_at"`
 }
 
+type ArtifactVersion struct {
+	ID               uint      `json:"id" gorm:"primaryKey"`
+	WorkflowID       uint      `json:"workflow_id" gorm:"index"`
+	ArtifactID       uint      `json:"artifact_id" gorm:"index"`
+	NodeID           *uint     `json:"node_id" gorm:"index"`
+	Version          int       `json:"version" gorm:"index"`
+	Name             string    `json:"name" gorm:"size:200"`
+	ArtifactType     string    `json:"artifact_type" gorm:"size:80"`
+	Content          string    `json:"content" gorm:"type:text"`
+	ContentJSON      string    `json:"content_json" gorm:"type:text"`
+	Format           string    `json:"format" gorm:"size:40"`
+	Source           string    `json:"source" gorm:"size:80"`
+	GeneratedBy      string    `json:"generated_by" gorm:"size:120"`
+	ExecutorType     string    `json:"executor_type" gorm:"size:80"`
+	PreviewURL       string    `json:"preview_url" gorm:"size:500"`
+	DownloadURL      string    `json:"download_url" gorm:"size:500"`
+	ExternalTraceID  string    `json:"external_trace_id" gorm:"size:160"`
+	ValidationStatus string    `json:"validation_status" gorm:"size:40"`
+	RestoredFrom     *uint     `json:"restored_from" gorm:"index"`
+	RestoreReason    string    `json:"restore_reason" gorm:"type:text"`
+	CreatedAt        time.Time `json:"created_at"`
+}
+
 type QualityGateResult struct {
-	ID            uint      `json:"id" gorm:"primaryKey"`
-	WorkflowID    uint      `json:"workflow_id" gorm:"index"`
-	Status        string    `json:"status" gorm:"size:40;index"` // pass, fail, force_passed
-	IssueCount    int       `json:"issue_count"`
-	ForceReason   string    `json:"force_reason" gorm:"type:text"`
-	ForcedBy      string    `json:"forced_by" gorm:"size:120"`
-	RanAt         time.Time `json:"ran_at"`
-	ForceAt       *time.Time `json:"force_at"`
+	ID          uint       `json:"id" gorm:"primaryKey"`
+	WorkflowID  uint       `json:"workflow_id" gorm:"index"`
+	Status      string     `json:"status" gorm:"size:40;index"`
+	IssueCount  int        `json:"issue_count"`
+	ForceReason string     `json:"force_reason" gorm:"type:text"`
+	ForcedBy    string     `json:"forced_by" gorm:"size:120"`
+	RanAt       time.Time  `json:"ran_at"`
+	ForceAt     *time.Time `json:"force_at"`
 }
 
 type QualityGateIssue struct {
-	ID              uint      `json:"id" gorm:"primaryKey"`
-	ResultID        uint      `json:"result_id" gorm:"index"`
-	WorkflowID      uint      `json:"workflow_id" gorm:"index"`
-	Category        string    `json:"category" gorm:"size:80;index"` // node_incomplete, contract_issue, dangerous_warning, no_artifact, blocking_issue, self_optimization_pending
-	Severity        string    `json:"severity" gorm:"size:40;index"` // critical, high, medium, low, info
-	Title           string    `json:"title" gorm:"size:200"`
-	Description     string    `json:"description" gorm:"type:text"`
-	NodeID          *uint     `json:"node_id" gorm:"index"`
-	Resolved        bool      `json:"resolved" gorm:"default:false"`
-	ResolvedAt      *time.Time `json:"resolved_at"`
-	ResolvedBy      string    `json:"resolved_by" gorm:"size:120"`
-	CreatedAt       time.Time `json:"created_at"`
+	ID          uint       `json:"id" gorm:"primaryKey"`
+	ResultID    uint       `json:"result_id" gorm:"index"`
+	WorkflowID  uint       `json:"workflow_id" gorm:"index"`
+	Category    string     `json:"category" gorm:"size:80;index"`
+	Severity    string     `json:"severity" gorm:"size:40;index"`
+	Title       string     `json:"title" gorm:"size:200"`
+	Description string     `json:"description" gorm:"type:text"`
+	NodeID      *uint      `json:"node_id" gorm:"index"`
+	Resolved    bool       `json:"resolved" gorm:"default:false"`
+	ResolvedAt  *time.Time `json:"resolved_at"`
+	ResolvedBy  string     `json:"resolved_by" gorm:"size:120"`
+	CreatedAt   time.Time  `json:"created_at"`
 }
 
 type ContextRequest struct {
 	ID                uint      `json:"id" gorm:"primaryKey"`
 	WorkflowID        uint      `json:"workflow_id" gorm:"index"`
 	NodeID            uint      `json:"node_id" gorm:"index"`
-	RequestType       string    `json:"request_type" gorm:"size:80"` // need_contract_detail, need_dependency_detail, etc.
+	RequestType       string    `json:"request_type" gorm:"size:80"`
 	TargetLevel       int       `json:"target_level"`
 	TargetContextType string    `json:"target_context_type" gorm:"size:80"`
 	TargetModule      string    `json:"target_module" gorm:"size:120"`
 	TargetKey         string    `json:"target_key" gorm:"size:120"`
 	Reason            string    `json:"reason" gorm:"type:text"`
-	Status            string    `json:"status" gorm:"size:40;default:pending"` // pending, approved, rejected, fulfilled
+	Status            string    `json:"status" gorm:"size:40;default:pending"`
 	RequestedBy       string    `json:"requested_by" gorm:"size:80;default:orchestrator;index"`
 	ExternalTraceID   string    `json:"external_trace_id" gorm:"size:160;index"`
 	CreatedAt         time.Time `json:"created_at"`
 	UpdatedAt         time.Time `json:"updated_at"`
+}
+
+type AgentConnection struct {
+	ID                 uint       `json:"id" gorm:"primaryKey"`
+	WorkflowID         uint       `json:"workflow_id" gorm:"index"`
+	ConnectionCode     string     `json:"connection_code" gorm:"size:20;uniqueIndex"`
+	TokenHash          string     `json:"-" gorm:"type:text"`
+	AgentName          string     `json:"agent_name" gorm:"size:120"`
+	AgentSource        string     `json:"agent_source" gorm:"size:80"`
+	ExecutorType       string     `json:"executor_type" gorm:"size:80"`
+	Mode               string     `json:"mode" gorm:"size:40"`
+	PermissionTemplate string     `json:"permission_template" gorm:"size:80"`
+	ScopesJSON         string     `json:"scopes_json" gorm:"type:text"`
+	ExpiresAt          time.Time  `json:"expires_at" gorm:"index"`
+	UsedAt             *time.Time `json:"used_at"`
+	RevokedAt          *time.Time `json:"revoked_at"`
+	CreatedAt          time.Time  `json:"created_at"`
+	UpdatedAt          time.Time  `json:"updated_at"`
 }

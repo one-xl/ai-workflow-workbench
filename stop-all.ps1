@@ -59,6 +59,13 @@ foreach ($service in $Services) {
   foreach ($listener in $listeners) {
     Stop-ProjectProcess ([int]$listener.OwningProcess) ("port " + $service.Port)
   }
+
+  $netstatLines = netstat -ano | Select-String (":" + $service.Port + "\s")
+  foreach ($line in $netstatLines) {
+    if ($line.Line -match "LISTENING\s+(\d+)$") {
+      Stop-ProjectProcess ([int]$Matches[1]) ("port " + $service.Port + " netstat")
+    }
+  }
 }
 
 if (-not $Quiet) {

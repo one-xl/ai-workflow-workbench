@@ -50,6 +50,7 @@ func Open(driver, dsn string) (*gorm.DB, error) {
 		&model.ArtifactVersion{},
 		&model.QualityGateResult{},
 		&model.QualityGateIssue{},
+		&model.NodeInputSnapshot{},
 	)
 	if err != nil {
 		return nil, err

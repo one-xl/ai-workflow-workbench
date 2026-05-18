@@ -16,6 +16,7 @@ The plugin is **Agent-agnostic**: it provides the interface, and the actual Agen
 - Open the Web canvas for full visualization.
 - Trigger DeliveryCenter packaging.
 - Report external events such as progress, waiting for user, completed, or failed.
+- Open local workspaces on behalf of the user when an external Agent reports a generated project path.
 
 ## Control Modes
 
@@ -38,6 +39,23 @@ IDE plugins should use the same External Output Writeback Protocol as Web extern
 - `issues`
 
 Contract candidates are never auto-locked. The plugin should show that user confirmation is needed when the Harness reports a pending contract candidate or conflict.
+
+When an external Agent writes a code project locally, the writeback payload may include:
+
+```json
+{
+  "workspace": {
+    "mode": "local_folder",
+    "path": "C:\\Users\\example\\Desktop\\generated-project",
+    "openable": true
+  },
+  "delivery": {
+    "open_mode": "open_folder"
+  }
+}
+```
+
+The Web backend stores and displays this path but does not run local open commands. The IDE plugin is the trusted place to implement user-triggered actions such as "Open Folder", "Open in VS Code", or "Open in Cursor". The plugin must show the path before opening it and must never auto-open a path only because an external Agent reported it.
 
 ## VS Code / Cursor Plugin MVP (2026-05-16)
 
@@ -89,6 +107,7 @@ The plugin uses the Workbench External Control API with token authentication:
 - Plugin does not store model API keys.
 - Plugin does not execute externally written code.
 - Plugin does not modify locked contracts.
+- Plugin opens local folders only after an explicit user action.
 
 ### Known Limitations (MVP)
 

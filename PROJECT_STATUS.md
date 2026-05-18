@@ -1,5 +1,296 @@
 # AI Workflow Workbench Project Status
 
+## 2026-05-17 Node Deletion & Semantic Edge Dependencies
+
+### Goal
+Upgrade the workflow canvas from a "flow chart" to an editable dependency graph. Support node deletion with downstream impact handling, semantic edge types representing data flow (output → input), and dependency checking before node execution.
+
+### Completed
+
+#### Backend
+
+- **WorkflowEdge enhanced** with new fields: `data_mapping_json`, `required`, `condition_json`, `status` (active/disabled/broken), `deleted_at`, `updated_at`. Default edge_type changed to `data_dependency`.
+- **NodeInputSnapshot model** added — records actual input sources a node used during execution (source_node_id, edge_id, input_type, input_key, input_summary).
+- **WorkflowNode soft-delete fields** added: `input_dirty`, `dirty_reason`, `blocked_reason`, `deleted_at`, `disabled_at`, `delete_reason`.
+- **New handler: `node_edge_handler.go`** with:
+  - `DELETE /api/workflows/:id/nodes/:node_id` — Node deletion with 3 modes: `delete_and_mark_downstream_dirty` (default), `delete_node_and_edges`, `disable_node`. Marks downstream nodes as `input_dirty`, writes ExecutionLog and ExternalEvent, pushes SSE.
+  - `POST /api/workflows/:id/edges` — Create edge with cycle detection (`wouldCreateCycle`). Validates source/target exist, same workflow, no self-loop. Default `edge_type=data_dependency`, `required=true`.
+  - `GET /api/workflows/:id/edges/:edge_id` — Get edge detail.
+  - `PATCH /api/workflows/:id/edges/:edge_id` — Update edge type/required/status. Marks target node `input_dirty` on changes.
+  - `DELETE /api/workflows/:id/edges/:edge_id` — Soft-delete edge. If required, marks target `input_dirty` + `needs_recheck`.
+  - `GET /api/workflows/:id/edges` — List all active edges.
+  - `GET /api/workflows/:id/nodes/:node_id/inputs` — List incoming edges and NodeInputSnapshots for a node.
+  - `CheckNodeDependencies()` — Checks required upstream edges before node execution. Blocks if upstream pending/failed/deleted.
+  - `CollectNodeInputs()` — Creates NodeInputSnapshot records before node execution.
+- **`edit_workflow` scope** added to external control permissions. Default non-read-only tokens include it.
+- **ListNodes** now filters `deleted_at IS NULL` by default. `?show_deleted=true` shows all.
+- **ExternalWorkflowNodes** now filters deleted nodes and edges.
+- All routes registered in both authenticated and external route groups.
+
+#### Frontend
+
+- **WorkflowEdge type** enhanced with `data_mapping_json`, `required`, `condition_json`, `status`, `updated_at`.
+- **WorkflowNode type** enhanced with `input_dirty`, `dirty_reason`, `blocked_reason`, `deleted_at`, `disabled_at`, `delete_reason`.
+- **New types**: `NodeInputSource`, `NodeInputSnapshot`, `NodeInputsResponse`, `DeleteNodeResponse`.
+- **New API methods**: `deleteNode`, `listNodeInputs`, `listEdges`, `createEdge`, `getEdge`, `updateEdge`, `deleteEdge`.
+- **WorkflowCanvas.vue**:
+  - Edge rendering uses semantic styles per edge_type (solid for data, thick for artifact, blue for contract, dashed for context, green for quality, gray for control).
+  - Edge labels show dependency type.
+  - Node cards show `input_dirty` warning tag.
+  - Delete button (×) on each node card opens confirmation dialog.
+  - Delete dialog shows downstream impact, delete mode selection, and reason input.
+- **WorkflowRightPanel.vue**:
+  - New "输入来源" tab showing incoming edges with source node title, status, edge type, and required flag.
+  - Delete button in node details tab.
+  - `nodeInputs` prop and `delete-node` emit added.
+- **StatusOverviewView.vue**:
+  - Timeline items show `input_dirty` warning tag.
+  - `blocked_reason` and `dirty_reason` displayed as warning text.
+  - `.input-dirty` CSS class highlights affected nodes.
+
+#### MCP Server
+
+- 6 new tools (total 29): `delete_node`, `create_edge`, `delete_edge`, `update_edge`, `get_edge`, `list_node_inputs`.
+- Client methods: `GetEdge`, `Do` (public generic HTTP method).
+- Test updated to expect 29 tools.
+
+#### VS Code Plugin
+
+- Node tree items show `input_dirty` (⚠️) marker and `blocked_reason` in tooltip.
+
+#### Tests
+
+- `TestWouldCreateCycle_NoCycle` — no cycle on linear graph.
+- `TestWouldCreateCycle_DirectCycle` — direct A→B, B→A detection.
+- `TestWouldCreateCycle_IndirectCycle` — indirect A→B→C, C→A detection.
+- `TestWouldCreateCycle_EmptyEdges` — empty graph safe.
+- `TestWouldCreateCycle_ComplexGraph` — multi-branch DAG with various edge additions.
+
+### Known Issues
+
+- VS Code plugin delete/add-edge commands not yet implemented (Web UI only).
+- Edge data_mapping_json is stored but not yet used in execution context building.
+- NodeInputSnapshot is created on CollectNodeInputs but not yet called automatically from RunNode.
+- `AgentConnection` still missing from AutoMigrate (pre-existing issue).
+
+### Verification
+
+- `backend go test ./...` — all packages pass.
+- `frontend npm run build` — zero TypeScript errors.
+- `mcp-server go test ./...` — pass (29 tools).
+- VS Code plugin `npm run compile` — pass.
+
+---
+
+## 2026-05-17 Copy for External Agent & Connection Codes
+
+### Goal
+Add "Copy for External Agent" button that generates external token and auto-fills agent prompt. Support one-time connection codes for quick agent onboarding.
+
+### Completed
+
+#### Backend
+
+- New model: `AgentConnection` with fields: workflow_id, connection_code, token_hash, agent_name, agent_source, executor_type, mode, permission_template, scopes_json, expires_at, used_at, revoked_at. GORM AutoMigrate adds the table.
+- New endpoint: `POST /api/workflows/:id/external-agent/connect-prompt` — generates external token, fills prompt template (telemetry or orchestrator), returns prompt text + connection JSON + token (shown once).
+- New endpoint: `POST /api/workflows/:id/external-agent/connection-code` — generates 6-char one-time connection code, valid for configurable seconds (default 300).
+- New endpoint: `POST /api/external/agent-connections/exchange` — exchanges connection code for short-lived token. Code is single-use, checked for expiry and revocation.
+- Permission templates: readonly, telemetry_progress, telemetry_executor (default), external_orchestrator. No admin by default.
+- Prompt templates: telemetry prompt explicitly forbids creating/decomposing workflows; orchestrator prompt allows full control.
+- New handler file: `agent_connection.go`.
+
+#### Frontend
+
+- New component: `AgentConnectDialog.vue` — dialog with agent type selector, mode (telemetry/orchestrator), permission template, token expiry, security warnings. Actions: generate & copy prompt, copy connection JSON, generate connection code, revoke token.
+- Integrated into `StatusOverviewView.vue`: "复制给外部 Agent" button in hero section.
+- Integrated into `WorkflowCanvas.vue`: "复制给外部 Agent" button in external control strip.
+- Added 3 new API methods in `workbench.ts`.
+
+#### MCP Server
+
+- Added 3 new tools: `generate_agent_prompt`, `create_connection_code`, `exchange_connection_code` (total: 23 tools).
+- Added corresponding client methods.
+
+#### VS Code Plugin
+
+- Added 3 new commands: Generate Agent Prompt, Create Connection Code, Exchange Connection Code.
+- Added 3 new API methods in workbenchClient.ts.
+
+### Verification
+
+- `backend go test ./...` — pass.
+- `frontend npm run build` — zero TypeScript errors.
+- `mcp-server go test ./...` — pass (23 tools).
+- VS Code plugin `npm run compile` — pass.
+
+### Known Issues
+
+- VS Code plugin commands are placeholder implementations (show info messages, direct to Web UI).
+- Connection codes are stored in database; no cleanup job for expired codes.
+- Token is shown only once in the response; no server-side token retrieval endpoint.
+
+### Next TODO
+
+- Implement VS Code plugin commands fully (direct API calls).
+- Add expired connection code cleanup job.
+- Add connection history view in frontend.
+
+## 2026-05-17 Status Overview Mode & Lightweight Telemetry
+
+### Goal
+Add "Status Overview Mode" for lightweight workflow status viewing, and telemetry APIs for external agents to report progress without heavy orchestration.
+
+### Completed
+
+#### Backend
+
+- Added `agent_control_style` field to Workflow model (values: `telemetry`, `executor`, `orchestrator`; default: `orchestrator`). GORM AutoMigrate will add the column.
+- Created `task_detect_service.go`: keyword-based task type detection (coding/image/video/document/mixed) with recommended display_mode, delivery_type, and agent_control_style. No LLM call.
+- New endpoint: `POST /api/external/workflow-entry` — lightweight entry point. Returns detected_task_type, recommended modes, and available actions (create/view/attach).
+- New endpoint: `POST /api/external/workflows/create-from-prompt` — template-based workflow creation. Auto-detects task type, creates nodes from built-in templates (coding: 9 nodes, image: 7, video: 7, document: 6), auto-generates external token.
+- New endpoint: `POST /api/external/workflows/create-custom` — advanced workflow creation with custom node/edge schema. Only allowed when `agent_control_style=orchestrator`. Validates node types, checks for cycles.
+- New endpoint: `POST /api/external/workflows/:id/telemetry/progress` — lightweight progress reporting. Updates node status, writes ExternalEvent, pushes SSE. Message limited to 100 chars.
+- New endpoint: `POST /api/external/workflows/:id/telemetry/complete` — lightweight node completion. Saves output summary, workspace, delivery, artifacts, writes ExecutionLog and ExternalEvent.
+- New endpoint: `POST /api/external/workflows/:id/attach-agent` — attach an agent to an existing workflow.
+- New handler file: `external_entry.go` with all new endpoint implementations.
+- Updated `router.go` with new routes under `/api/external/`.
+
+#### Frontend
+
+- Added `agent_control_style` field to Workflow type in `types/index.ts`.
+- Added `updated_at` field to Workflow type.
+- Updated `display_mode` type to include `status_overview` and `full_canvas`.
+- Created `StatusOverviewView.vue`: lightweight status overview component showing hero section (title, status, progress, agent info, SSE status), info grid (current node, delivery type, delivery status, last update), node timeline (status-colored with artifact indicators), recent external events (10 items), delivery summary (artifacts, workspace path, open/download actions), Quality Gate status, Model Plunger entry.
+- Updated `WorkflowCanvas.vue`:
+  - Added "状态概览" radio button to display mode bar.
+  - Imported and rendered `StatusOverviewView` component.
+  - Updated `activeDisplayMode` computed: supports `?view=` query parameter, auto-selects `status_overview` when `agent_control_style=telemetry` and `control_mode=web_external_controlled`.
+  - Updated `activeDisplayModeLabel` to include status_overview label.
+  - Fixed `runQualityGateFromMode` to call `refreshDisplayData()` instead of non-existent `loadDisplayData()`.
+
+#### MCP Server
+
+- Added 6 new tools: `workflow_entry`, `create_workflow_from_prompt`, `create_custom_workflow`, `report_progress`, `complete_node` (total: 20 tools).
+- Added corresponding client methods in `client.go`.
+- Updated test expectations from 15 to 20 tools.
+
+#### Documentation
+
+- Created `docs/lightweight-agent-telemetry.md` with telemetry mode overview, agent prompt template, API flow, endpoint reference, task type detection, display modes, and agent control styles.
+
+### Verification
+
+- `backend go test ./...` — all packages pass.
+- `frontend npm run build` — zero TypeScript errors, build succeeds.
+- `mcp-server go test ./...` — pass (20 tools).
+- `tools/external-agent-mock go test ./...` — pass.
+
+### Known Issues
+
+- VS Code plugin new commands have placeholder implementations (show info messages only).
+- Document Mode still uses Debug/Canvas path, not a dedicated component.
+- Task type detection is keyword-based; may not cover all edge cases.
+- `create-from-prompt` does not call LLM for node decomposition; uses fixed templates.
+
+### Next TODO
+
+- Implement VS Code plugin new commands fully (create from prompt, report progress, complete node).
+- Add SSE real-time updates for StatusOverviewView.
+- Add Document Mode dedicated component.
+- Quality Gate check for required artifact types per delivery_type.
+- MCP Server prompts endpoint with orchestrator prompt templates.
+
+## 2026-05-17 Status Overview + Telemetry E2E 验收
+
+### Goal
+
+固化 Status Overview + Telemetry 的端到端使用流程，提供文档、demo 脚本和 CLI 工具。
+
+### Completed
+
+#### E2E 文档
+
+- Created `docs/status-overview-e2e.md`: comprehensive E2E guide covering 16 sections — function goals, mode triggers, view mode differences, agent_control_style differences, workflow_entry/create-from-prompt/report_progress/complete_node API examples, create_custom_workflow advanced mode, web URL format, MCP tools flow, VS Code plugin flow, coding/image/video examples, and common errors.
+
+#### Demo 脚本
+
+- Created `scripts/demo-status-overview-telemetry.ps1`: PowerShell one-click demo. Steps: health check → workflow_entry → create_workflow_from_prompt → read nodes → report_progress (4 stages: 20%/40%/70%/90%) → complete_node (with 2 artifacts) → verify state → print web URL.
+- Created `scripts/demo-status-overview-telemetry.sh`: Bash equivalent of the PowerShell script. Same flow, uses curl + python3 for JSON parsing.
+
+#### external-agent-mock 增强
+
+- Added `telemetry-demo` command to `external-agent-mock`. Runs the full telemetry flow: workflow_entry → create_workflow_from_prompt → read nodes → report_progress (4 stages) → complete_node (with artifacts). Prints web URL at end.
+- Added helper functions: `compactJSON`, `min`.
+- Updated usage text with telemetry-demo flags.
+
+#### 验证
+
+- `backend go test ./...` — all packages pass.
+- `frontend npm run build` — zero TypeScript errors, build succeeds.
+- `mcp-server go test ./...` — pass (20 tools).
+- `tools/external-agent-mock go test ./...` — pass.
+- `ide-plugins/vscode-workbench-companion npm run compile` — pass.
+- `tools/external-agent-mock go build ./...` — pass (telemetry-demo command compiles).
+
+### Known Issues
+
+- Demo scripts require a running Workbench backend.
+- telemetry-demo creates real workflows in the database; not idempotent.
+- VS Code plugin new commands are placeholder implementations.
+- Task type detection is keyword-based, may not cover all edge cases.
+
+### Next TODO
+
+- Make demo scripts idempotent (cleanup created workflows).
+- Add telemetry-demo test coverage.
+- Implement VS Code plugin commands fully.
+- Add SSE real-time updates for StatusOverviewView.
+
+## 2026-05-17 Web 展示模式优化：Coding Mode / Media Mode
+
+### 本次目标
+
+把外部 Agent 控制下的 Web 端从“默认调试画布”扩展为按交付类型自动切换的用户视图：
+
+- `code_project` / `vibe_coding` 默认进入 Coding Mode；
+- `image_result` / `video_result` 默认进入 Media Mode；
+- Debug Mode 保留原完整 Workflow Canvas + RightPanel；
+- 外部 Agent 可通过 writeback 上报本地工作目录和交付打开方式。
+
+### Completed
+
+- Workflow 新增展示字段：`display_mode`、`delivery_open_mode`、`local_workspace_path`、`external_workspace_path`、`result_preview_mode`。
+- External Output Writeback Protocol 新增 `workspace` 与 `delivery` payload，支持外部 Agent 上报 `local_folder`、`remote_url`、`open_folder`、`download`、`both` 等交付提示。
+- 后端新增轻量展示 API：`GET /api/workflows/:id/display-summary`、`POST /api/workflows/:id/display-mode`、`GET /api/workflows/:id/artifact-tree`、`GET /api/workflows/:id/media-preview`。
+- 新增 `CodingModeView.vue`：展示工作流状态、控制模式、外部 Agent、总体进度、阶段时间线、当前节点、最新外部事件、交付入口、文件树预览、Quality Gate。
+- 新增 `MediaModeView.vue`：支持图片画廊、视频播放器/链接、Prompt、参数、分镜/脚本、外部事件进度；只有 Prompt/分镜而无真实媒体时会明确提示。
+- `WorkflowCanvas.vue` 增加展示模式切换：`auto` 根据 `delivery_type` 选择 Coding/Media/Document/Debug，用户也可手动切换。
+- 外部回写校验新增 `workspace.mode` 与 `delivery.open_mode` 白名单；Web 后端只保存路径，不执行打开文件夹命令。
+- 文档更新：`docs/architecture.md`、`docs/external-orchestrator-agent.md`、`docs/ide-plugin-design.md`。
+
+### Validation
+
+- `backend go test ./...`：通过。
+- `frontend npm run build`：通过；普通沙箱下 esbuild 子进程会触发 `spawn EPERM`，提升执行后构建通过。
+- `tools/external-agent-mock go test ./...`：通过，使用模块本地 `.gocache`。
+- `mcp-server go test ./...`：通过，使用模块本地 `.gocache`。
+- `ide-plugins/vscode-workbench-companion npm run compile`：通过。
+
+### Known Issues
+
+- Coding Mode 的“打开文件夹 / 在 VS Code 打开 / 在 Cursor 打开”目前是安全占位提示；真实打开动作需要 IDE 插件或本地桥接接管。
+- Document Mode 暂未拆成独立组件，当前仍回落到 Debug/DeliveryCenter 路径。
+- Media Mode 支持 URL/预览字段展示；真实图片/视频生成器仍由外部 Agent 或外部平台接入。
+- DeliveryCenter 的专门分类型布局仍可继续增强。
+
+### Next TODO
+
+- SSE/WebSocket 对 Coding Mode / Media Mode 的展示摘要做更细粒度实时推送。
+- VS Code/Cursor 插件实现真实 “Open Folder / Open in IDE” 命令。
+- MCP Server 增加 display summary / artifact tree / media preview 工具。
+- DeliveryCenter 按 `delivery_type` 做更强的文件树、图片画廊、视频播放器和文档预览。
+- 为 Coding Mode 增加更完整的质量门禁问题列表与修复后刷新流程。
+
 ## 当前阶段：可演示 / 可答辩 / 可作品集展示阶段
 
 ## 2026-05-17 通用外部总控 Agent 支持

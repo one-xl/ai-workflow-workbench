@@ -120,6 +120,18 @@ POST /api/external/workflows/:id/nodes/:node_id/output
   "external_executor_name": "Gemini",
   "external_task_id": "task-abc-123",
   "external_trace_id": "gemini-run-001",
+  "workspace": {
+    "mode": "local_folder",
+    "path": "C:\\Users\\example\\Desktop\\generated-project",
+    "openable": true,
+    "description": "Gemini wrote a complete local project"
+  },
+  "delivery": {
+    "open_mode": "open_folder",
+    "download_url": "",
+    "artifact_root": "generated-project",
+    "package_ready": false
+  },
   "artifacts": [
     {
       "artifact_type": "code_file",
@@ -142,6 +154,27 @@ POST /api/external/workflows/:id/nodes/:node_id/output
 }
 ```
 
+### workspace and delivery
+
+External Agents can tell the Web UI how the result should be opened:
+
+| Field | Values | Meaning |
+|-------|--------|---------|
+| `workspace.mode` | `local_folder`, `remote_url`, `uploaded_artifact`, `none` | Where the external result lives |
+| `workspace.path` | string | Local path or remote URL reported by the Agent |
+| `workspace.openable` | boolean | Hint that a trusted plugin/local bridge can open it |
+| `delivery.open_mode` | `download`, `open_folder`, `both`, `none` | Which delivery actions the Web UI should show |
+| `delivery.package_ready` | boolean | Whether packaging is already complete |
+
+Workbench stores these fields on the workflow as `local_workspace_path`, `external_workspace_path`, and `delivery_open_mode`. The Web UI may show "copy path", "open in VS Code", or "open in Cursor", but the Web backend must not execute local open commands.
+
+For media workflows, write back artifacts such as:
+
+- image: `image`, `prompt`, `negative_prompt`, `image_params`, `image_variation`
+- video: `video`, `storyboard`, `video_script`, `voiceover`, `shot_prompt`, `video_params`
+
+Use `preview_url` and `download_url` for real media files. If only prompt/storyboard content exists, Media Mode will clearly show that no real image/video has been generated yet.
+
 ### executor_type values
 
 | Value | Meaning |
@@ -163,6 +196,7 @@ POST /api/external/workflows/:id/nodes/:node_id/output
 - Contract candidates are saved as unlocked context; never auto-locked.
 - Dangerous command patterns trigger warnings and audit events.
 - Artifacts are limited to 256 KiB each, 1 MiB total per writeback.
+- `workspace.mode` and `delivery.open_mode` are whitelist-validated.
 
 ## ExternalEvent Specification
 

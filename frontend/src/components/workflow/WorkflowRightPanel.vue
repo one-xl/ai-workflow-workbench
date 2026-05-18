@@ -5,11 +5,19 @@
     :style="panelStyle"
   >
     <div v-if="!collapsed" class="resize-handle" @mousedown="startResize" />
-    <button class="collapse-btn" @click="collapsed = !collapsed">{{ collapsed ? '<' : '>' }}</button>
 
     <div v-if="!collapsed" class="panel-drag-header" @mousedown="startDrag">
       <span>{{ panelTitle }}</span>
-      <span class="drag-hint">拖动面板</span>
+      <div class="header-actions">
+        <span class="drag-hint">拖动面板</span>
+        <button class="header-btn" title="收起面板" @click.stop="toggleCollapsed">◀</button>
+        <button class="header-btn close" title="关闭面板" @click.stop="closePanel">✕</button>
+      </div>
+    </div>
+
+    <div v-if="collapsed" class="collapsed-bar" @mousedown="startDrag" @click="toggleCollapsed">
+      <span class="collapsed-icon">◀</span>
+      <span class="collapsed-label">展开详情</span>
     </div>
 
     <div v-if="!collapsed" class="panel-inner">
@@ -20,6 +28,7 @@
             :actions="actions"
             :logs="logs"
             :context-requests="contextRequests"
+            :view-mode="viewMode"
             @update-node="$emit('update-node', $event)"
             @save-node="$emit('save-node')"
             @run-node="$emit('run-node')"
@@ -31,8 +40,36 @@
             @open-model-plunger="$emit('open-model-plunger')"
             @check-contracts="$emit('check-contracts')"
           />
+          <div v-if="selectedNode" style="margin-top: 12px">
+            <el-button size="small" type="danger" plain @click="$emit('delete-node')">删除节点</el-button>
+          </div>
         </el-tab-pane>
 
+        <el-tab-pane label="输入来源" name="nodeInputs">
+          <div v-if="nodeInputs">
+            <el-alert v-if="nodeInputs.input_dirty" type="warning" show-icon :closable="false" style="margin-bottom: 12px">
+              {{ nodeInputs.dirty_reason || '上游输入已变更，需要重新检查' }}
+            </el-alert>
+            <el-alert v-if="nodeInputs.blocked_reason" type="error" show-icon :closable="false" style="margin-bottom: 12px">
+              {{ nodeInputs.blocked_reason }}
+            </el-alert>
+            <div v-if="nodeInputs.incoming_edges?.length" class="input-sources">
+              <div v-for="src in nodeInputs.incoming_edges" :key="src.edge_id" class="input-source-card">
+                <div class="input-source-header">
+                  <strong>{{ src.source_title }}</strong>
+                  <el-tag size="small" :type="statusTag(src.source_status)">{{ src.source_status }}</el-tag>
+                  <el-tag size="small" type="info">{{ edgeTypeLabel(src.edge_type) }}</el-tag>
+                  <el-tag v-if="src.required" size="small" type="warning">必需</el-tag>
+                </div>
+                <p class="input-source-type">类型: {{ src.edge_type }}</p>
+              </div>
+            </div>
+            <el-empty v-else description="该节点没有上游依赖" />
+          </div>
+          <el-empty v-else description="请选择一个节点查看输入来源" />
+        </el-tab-pane>
+
+        <!-- Debug tabs - collapsed by default in status_overview -->
         <el-tab-pane label="上下文记忆" name="contexts">
           <el-table v-if="contexts.length" :data="contexts" size="small" height="520">
             <el-table-column prop="context_type" label="类型" width="120" />
@@ -187,8 +224,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
-import type { Artifact, ExecutionLog, ExternalEvent, WorkflowNode } from '../../types'
+import { computed, ref, watch, onMounted } from 'vue'
+import type { Artifact, ExecutionLog, ExternalEvent, NodeInputsResponse, WorkflowNode } from '../../types'
 import type { WorkflowActionState } from '../../composables/useWorkflowActions'
 import NodeControlPanel from './NodeControlPanel.vue'
 import DeliveryCenter from './DeliveryCenter.vue'
@@ -210,6 +247,8 @@ const props = defineProps<{
   deliveryArtifacts: Artifact[]
   deliveryType: string
   deliveryStatus: string
+  nodeInputs?: NodeInputsResponse | null
+  viewMode?: string
 }>()
 
 const emit = defineEmits<{
@@ -229,12 +268,56 @@ const emit = defineEmits<{
   'resume-orchestrator': []
   'refresh-delivery': []
   'refresh-quality-gate': []
+  'delete-node': []
 }>()
+
+function statusTag(status?: string) {
+  if (status === 'completed') return 'success'
+  if (status === 'failed' || status === 'blocked') return 'danger'
+  if (status === 'running') return 'warning'
+  return 'info'
+}
+
+function edgeTypeLabel(edgeType: string): string {
+  const map: Record<string, string> = {
+    data_dependency: '数据依赖',
+    artifact_dependency: '产物依赖',
+    contract_dependency: '契约依赖',
+    context_dependency: '上下文依赖',
+    quality_dependency: '质量依赖',
+    control_dependency: '控制依赖',
+    dependency: '依赖',
+  }
+  return map[edgeType] || edgeType
+}
 
 const active = ref(props.modelValue)
 const collapsed = ref(false)
 const width = ref(520)
 const position = ref({ x: Math.max(window.innerWidth - 560, 24), y: 96 })
+
+// Initialize collapsed state from localStorage and viewMode
+onMounted(() => {
+  const saved = localStorage.getItem('ai_workflow_right_panel_collapsed')
+  if (props.viewMode === 'status_overview') {
+    collapsed.value = true
+  } else if (props.viewMode === 'debug') {
+    collapsed.value = false
+  } else if (saved !== null) {
+    collapsed.value = saved === 'true'
+  }
+})
+
+// Watch viewMode changes
+watch(() => props.viewMode, (mode) => {
+  if (mode === 'status_overview') {
+    collapsed.value = true
+    localStorage.setItem('ai_workflow_right_panel_collapsed', 'true')
+  } else if (mode === 'debug') {
+    collapsed.value = false
+    localStorage.setItem('ai_workflow_right_panel_collapsed', 'false')
+  }
+})
 
 watch(() => props.modelValue, value => { active.value = value })
 watch(active, value => emit('update:modelValue', value))
@@ -250,6 +333,17 @@ const filteredLogs = computed(() => {
   if (!props.selectedNode) return props.logs
   return props.logs.filter(log => log.node_id === props.selectedNode?.id)
 })
+
+function toggleCollapsed() {
+  if (dragMoved) return
+  collapsed.value = !collapsed.value
+  localStorage.setItem('ai_workflow_right_panel_collapsed', String(collapsed.value))
+}
+
+function closePanel() {
+  collapsed.value = true
+  localStorage.setItem('ai_workflow_right_panel_collapsed', 'true')
+}
 
 const hasPendingRequests = computed(() => props.contextRequests.some(r => r.status === 'pending'))
 
@@ -288,15 +382,22 @@ function startResize(event: MouseEvent) {
   window.addEventListener('mouseup', up)
 }
 
+let dragMoved = false
+
 function startDrag(event: MouseEvent) {
   if ((event.target as HTMLElement).closest('button, .el-tabs__header')) return
+  dragMoved = false
   const startX = event.clientX
   const startY = event.clientY
   const initial = { ...position.value }
+  const panelW = collapsed.value ? 44 : width.value
   const move = (e: MouseEvent) => {
+    const dx = e.clientX - startX
+    const dy = e.clientY - startY
+    if (Math.abs(dx) > 3 || Math.abs(dy) > 3) dragMoved = true
     position.value = {
-      x: Math.min(window.innerWidth - width.value - 16, Math.max(16, initial.x + e.clientX - startX)),
-      y: Math.min(window.innerHeight - 120, Math.max(56, initial.y + e.clientY - startY)),
+      x: Math.min(window.innerWidth - panelW - 16, Math.max(16, initial.x + dx)),
+      y: Math.min(window.innerHeight - 120, Math.max(56, initial.y + dy)),
     }
   }
   const up = () => {
@@ -316,25 +417,29 @@ function startDrag(event: MouseEvent) {
   height: calc(100vh - 130px);
   min-height: 360px;
   border: 1px solid #e5e7eb;
-  border-radius: 8px;
+  border-radius: 12px;
   background: #fff;
-  transition: width 0.2s, height 0.2s;
-  box-shadow: 0 16px 36px rgba(15, 23, 42, 0.12);
+  transition: width 0.25s cubic-bezier(0.4,0,0.2,1), height 0.2s;
+  box-shadow: 0 16px 48px rgba(15, 23, 42, 0.12);
   z-index: 900;
   overflow: hidden;
 }
 .workflow-right-panel.collapsed {
-  height: 44px;
+  width: 44px !important;
+  height: auto;
+  min-height: 120px;
   background: #f8fafc;
+  cursor: pointer;
+  border-color: #dbeafe;
 }
 .panel-drag-header {
-  height: 34px;
-  padding: 0 12px;
+  height: 38px;
+  padding: 0 14px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   border-bottom: 1px solid #eef2f7;
-  background: #f8fafc;
+  background: linear-gradient(135deg, #f8fafc, #f1f5f9);
   color: #334155;
   font-size: 13px;
   font-weight: 600;
@@ -347,7 +452,7 @@ function startDrag(event: MouseEvent) {
   font-weight: 400;
 }
 .panel-inner {
-  height: calc(100% - 34px);
+  height: calc(100% - 38px);
   overflow: hidden;
   padding: 0 12px 12px;
 }
@@ -363,18 +468,51 @@ function startDrag(event: MouseEvent) {
   cursor: col-resize;
   z-index: 2;
 }
-.collapse-btn {
-  position: absolute;
-  top: 6px;
-  left: -19px;
-  width: 19px;
-  height: 34px;
-  border: 1px solid #e5e7eb;
-  border-right: none;
-  border-radius: 6px 0 0 6px;
-  background: #fff;
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.header-btn {
+  border: none;
+  background: transparent;
   cursor: pointer;
-  z-index: 3;
+  font-size: 12px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  color: #64748b;
+  transition: all 0.15s;
+}
+.header-btn:hover {
+  background: #e2e8f0;
+  color: #1e293b;
+}
+.header-btn.close:hover {
+  background: #fef2f2;
+  color: #ef4444;
+}
+.collapsed-bar {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  min-height: 120px;
+  gap: 8px;
+  cursor: pointer;
+  color: #64748b;
+  transition: color 0.15s;
+}
+.collapsed-bar:hover {
+  color: #6366f1;
+}
+.collapsed-icon {
+  font-size: 16px;
+}
+.collapsed-label {
+  writing-mode: vertical-rl;
+  font-size: 12px;
+  letter-spacing: 2px;
 }
 .list-stack {
   display: flex;
@@ -448,5 +586,27 @@ function startDrag(event: MouseEvent) {
     right: 12px;
     width: calc(100vw - 24px) !important;
   }
+}
+.input-sources {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.input-source-card {
+  border: 1px solid #e5e7eb;
+  border-radius: 6px;
+  padding: 10px;
+  background: #f8fafc;
+}
+.input-source-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.input-source-type {
+  margin: 4px 0 0;
+  color: #64748b;
+  font-size: 12px;
 }
 </style>

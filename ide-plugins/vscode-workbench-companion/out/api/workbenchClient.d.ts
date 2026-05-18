@@ -111,6 +111,14 @@ export declare class WorkbenchClient {
         result: QualityGateResult;
         issues: QualityGateIssue[];
     }>;
+    workflowEntry(params: any): Promise<any>;
+    createWorkflowFromPrompt(params: any): Promise<any>;
+    telemetryProgress(workflowId: string, params: any): Promise<any>;
+    telemetryComplete(workflowId: string, params: any): Promise<any>;
+    attachAgent(workflowId: string, params: any): Promise<any>;
+    generateAgentPrompt(workflowId: string, params: any): Promise<any>;
+    createConnectionCode(workflowId: string, params: any): Promise<any>;
+    exchangeConnectionCode(params: any): Promise<any>;
     checkHealth(): Promise<boolean>;
 }
 //# sourceMappingURL=workbenchClient.d.ts.map

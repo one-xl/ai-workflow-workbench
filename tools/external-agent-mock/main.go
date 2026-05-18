@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
@@ -115,6 +116,11 @@ func main() {
 			Provider:   *provider,
 			MaxRetries: *maxRetries,
 		}, mimoCfg)
+	case "telemetry-demo":
+		prompt := fs.String("prompt", "帮我做一个个人订阅管理系统", "user prompt for workflow creation")
+		agentName := fs.String("agent-name", "MiMo", "agent name")
+		fs.Parse(os.Args[2:])
+		runTelemetryDemo(cfg, *prompt, *agentName)
 	default:
 		usage()
 		os.Exit(2)
@@ -187,6 +193,203 @@ func fatal(msg string) {
 	os.Exit(1)
 }
 
+func runTelemetryDemo(cfg *config, prompt, agentName string) {
+	fmt.Println("=== Telemetry Demo ===")
+	fmt.Printf("Prompt: %s\n", prompt)
+	fmt.Printf("Agent: %s\n\n", agentName)
+
+	// Step 1: workflow_entry
+	fmt.Println("[1/5] workflow_entry...")
+	entryBody := map[string]interface{}{
+		"user_prompt": prompt,
+		"agent_name":  agentName,
+		"agent_source": "cli",
+	}
+	entryData, err := httpRequest("POST", cfg.baseURL+"/api/external/workflow-entry", entryBody, "")
+	if err != nil {
+		fatal(fmt.Sprintf("workflow_entry failed: %v", err))
+	}
+	fmt.Printf("  %s\n\n", compactJSON(entryData))
+
+	// Step 2: create_workflow_from_prompt
+	fmt.Println("[2/5] create_workflow_from_prompt...")
+	createBody := map[string]interface{}{
+		"user_prompt":  prompt,
+		"agent_name":   agentName,
+		"agent_source": "cli",
+	}
+	createData, err := httpRequest("POST", cfg.baseURL+"/api/external/workflows/create-from-prompt", createBody, "")
+	if err != nil {
+		fatal(fmt.Sprintf("create_workflow_from_prompt failed: %v", err))
+	}
+	fmt.Printf("  %s\n\n", compactJSON(createData))
+
+	// Extract workflow_id and token from response
+	var createResp struct {
+		Code int `json:"code"`
+		Data struct {
+			Workflow struct {
+				WorkflowID uint   `json:"workflow_id"`
+				WebURL     string `json:"web_url"`
+			} `json:"workflow"`
+			Token string `json:"token"`
+		} `json:"data"`
+	}
+	json.Unmarshal(createData, &createResp)
+	wfID := createResp.Data.Workflow.WorkflowID
+	token := createResp.Data.Token
+	webURL := createResp.Data.Workflow.WebURL
+
+	if wfID == 0 || token == "" {
+		fatal("failed to extract workflow_id or token from response")
+	}
+	fmt.Printf("  Workflow ID: %d\n", wfID)
+	fmt.Printf("  Token: %s...\n\n", token[:min(8, len(token))])
+
+	// Step 3: Get nodes
+	fmt.Println("[3/5] Reading nodes...")
+	nodesData, err := httpRequest("GET", fmt.Sprintf("%s/api/external/workflows/%d/nodes", cfg.baseURL, wfID), nil, token)
+	if err != nil {
+		fatal(fmt.Sprintf("list nodes failed: %v", err))
+	}
+
+	var nodesResp struct {
+		Code int `json:"code"`
+		Data struct {
+			Nodes []struct {
+				ID       uint   `json:"id"`
+				Title    string `json:"title"`
+				NodeType string `json:"node_type"`
+				Status   string `json:"status"`
+			} `json:"nodes"`
+		} `json:"data"`
+	}
+	json.Unmarshal(nodesData, &nodesResp)
+	nodes := nodesResp.Data.Nodes
+	fmt.Printf("  Found %d nodes\n", len(nodes))
+	for _, n := range nodes {
+		fmt.Printf("    [%d] %s (%s) - %s\n", n.ID, n.Title, n.NodeType, n.Status)
+	}
+	fmt.Println()
+
+	// Step 4: report_progress (4 stages)
+	fmt.Println("[4/5] Reporting progress...")
+	progressStages := []struct {
+		nodeIdx  int
+		progress int
+		message  string
+	}{
+		{0, 20, "正在分析需求"},
+		{1, 40, "正在设计架构"},
+		{4, 70, "正在生成后端代码"},
+		{7, 90, "正在打包交付"},
+	}
+	for _, stage := range progressStages {
+		if stage.nodeIdx >= len(nodes) {
+			continue
+		}
+		node := nodes[stage.nodeIdx]
+		progressBody := map[string]interface{}{
+			"node_id":       node.ID,
+			"status":        "running",
+			"progress":      stage.progress,
+			"message":       stage.message,
+			"agent_name":    agentName,
+			"executor_type": "external_mimo",
+		}
+		_, err := httpRequest("POST", fmt.Sprintf("%s/api/external/workflows/%d/telemetry/progress", cfg.baseURL, wfID), progressBody, token)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "  Warning: progress failed for node %d: %v\n", node.ID, err)
+		} else {
+			fmt.Printf("  [%d] %s: %d%% - %s\n", node.ID, node.Title, stage.progress, stage.message)
+		}
+		time.Sleep(300 * time.Millisecond)
+	}
+	fmt.Println()
+
+	// Step 5: complete_node (first code_generation node)
+	fmt.Println("[5/5] complete_node...")
+	codeNodeIdx := -1
+	for i, n := range nodes {
+		if n.NodeType == "code_generation" {
+			codeNodeIdx = i
+			break
+		}
+	}
+	if codeNodeIdx >= 0 {
+		node := nodes[codeNodeIdx]
+		completeBody := map[string]interface{}{
+			"node_id":        node.ID,
+			"status":         "completed",
+			"output_summary": fmt.Sprintf("%s 完成，已生成完整代码", node.Title),
+			"workspace": map[string]interface{}{
+				"mode": "local_folder",
+				"path": "/tmp/telemetry-demo-project",
+			},
+			"delivery": map[string]interface{}{
+				"open_mode": "open_folder",
+			},
+			"artifacts": []map[string]string{
+				{
+					"artifact_type": "code_file",
+					"title":         "main.go",
+					"content_text":  "package main\n\nimport \"fmt\"\n\nfunc main() {\n\tfmt.Println(\"Hello, Telemetry Demo!\")\n}",
+					"format":        "go",
+				},
+				{
+					"artifact_type": "code_file",
+					"title":         "README.md",
+					"content_text":  "# Telemetry Demo Project\n\nGenerated by external-agent-mock telemetry-demo.",
+					"format":        "markdown",
+				},
+			},
+			"agent_name":    agentName,
+			"executor_type": "external_mimo",
+		}
+		compData, err := httpRequest("POST", fmt.Sprintf("%s/api/external/workflows/%d/telemetry/complete", cfg.baseURL, wfID), completeBody, token)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "  Warning: complete failed: %v\n", err)
+		} else {
+			fmt.Printf("  [%d] %s completed\n", node.ID, node.Title)
+			fmt.Printf("  %s\n", compactJSON(compData))
+		}
+	} else {
+		fmt.Println("  Skipped: no code_generation node found")
+	}
+
+	fmt.Println()
+	fmt.Println("=== Demo Complete ===")
+	fmt.Printf("Open Status Overview: %s\n", webURL)
+	fmt.Printf("Open Full Canvas:     %s/workflows/%d?view=full_canvas\n", cfg.baseURL, wfID)
+}
+
+func compactJSON(data []byte) string {
+	var v interface{}
+	if err := json.Unmarshal(data, &v); err != nil {
+		s := string(data)
+		if len(s) > 200 {
+			return s[:200] + "..."
+		}
+		return s
+	}
+	out, err := json.Marshal(v)
+	if err != nil {
+		return string(data)
+	}
+	s := string(out)
+	if len(s) > 200 {
+		return s[:200] + "..."
+	}
+	return s
+}
+
+func min(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
+}
+
 func usage() {
 	fmt.Println(`external-agent-mock commands:
   state                 Read workflow state
@@ -196,6 +399,7 @@ func usage() {
   write-output          Write node output (with optional artifacts)
   package-delivery      Trigger delivery packaging
   run                   Full execution flow (mock or mimo provider)
+  telemetry-demo        End-to-end telemetry demo (create workflow, report progress, complete node)
 
 Common flags:
   -base-url http://localhost:8080
@@ -207,6 +411,10 @@ Common flags:
 Run command flags:
   -provider mock|mimo   Execution provider (default: mock)
   -max-retries 2        Max context retries for mimo mode
+
+Telemetry-demo flags:
+  -prompt "需求描述"     User prompt (default: 帮我做一个个人订阅管理系统)
+  -agent-name MiMo      Agent name (default: MiMo)
 
 Environment variables for mimo provider:
   MIMO_BASE_URL          MiMo API base URL (default: https://api.siliconflow.cn/v1)

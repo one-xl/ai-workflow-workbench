@@ -22,6 +22,10 @@ It is not a closed AI system. The orchestrator and executor are pluggable:
 - `external_session_id`, `external_trace_id`
 - `allow_external_control`, `allow_external_node_output`, `allow_external_delivery_trigger`, `allow_external_self_optimization`
 - `delivery_type`, `delivery_status`
+- `display_mode`: `auto`, `coding`, `media`, `document`, `debug`
+- `delivery_open_mode`: `download`, `open_folder`, `both`, `none`
+- `local_workspace_path`, `external_workspace_path`
+- `result_preview_mode`: `file_tree`, `image_gallery`, `video_player`, `markdown_preview`, `mixed`
 - `external_control_enabled`, `external_control_expires_at`, `external_control_read_only`
 
 `WorkflowNode` includes executor metadata:
@@ -93,6 +97,60 @@ When a scope check fails, the response includes structured detail:
 ```
 
 All scope denials are audited as `external_access_rejected` events with the denial detail in `payload_json`.
+
+## Web Display Modes
+
+The Web surface is still a visual Harness, but it no longer forces every user into the full debug canvas. `display_mode = auto` resolves by `delivery_type`:
+
+- `code_project` / `vibe_coding` -> **Coding Mode**
+- `image_result` / `video_result` -> **Media Mode**
+- `document_result` -> Document delivery view
+- explicit `debug` -> full Workflow Canvas + RightPanel
+
+### Coding Mode
+
+Coding Mode is used when an external Agent such as Codex, Cursor, Gemini, MiMo, or Claude Code is generating a code project. It shows:
+
+- workflow status, control mode, external Agent, SSE status, and total progress;
+- a user-facing stage timeline;
+- the current node and latest external event;
+- delivery actions such as download, copy local path, or IDE-plugin open entry points;
+- code artifact file tree preview;
+- Quality Gate status and rerun action;
+- advanced/debug details only inside a collapsed section or Debug Mode.
+
+Coding Mode intentionally does not show full prompts, raw context, locked contract detail, model internals, or raw JSON by default.
+
+### Media Mode
+
+Media Mode is used for image and video workflows. It focuses on:
+
+- image gallery and variation preview for `image_result`;
+- video player or video link for `video_result`;
+- Prompt, negative prompt, storyboard, script, voiceover, and generation parameters;
+- clear incomplete-state messaging when only prompts/storyboards exist and no real media has been generated yet;
+- external event progress without requiring users to open a log panel.
+
+### Local Folder Opening Safety
+
+External Agents may report a workspace through the output writeback payload:
+
+```json
+{
+  "workspace": {
+    "mode": "local_folder",
+    "path": "C:\\Users\\example\\Desktop\\generated-project",
+    "openable": true,
+    "description": "Codex generated the project locally"
+  },
+  "delivery": {
+    "open_mode": "open_folder",
+    "package_ready": false
+  }
+}
+```
+
+Workbench stores the path and shows copy/open affordances, but the Web backend must not execute arbitrary `open`, `start`, or shell commands. Opening a folder is a user-triggered action handled by a trusted local bridge or IDE plugin such as VS Code/Cursor. In a plain Web browser, the UI displays the path and a copy button.
 
 ### Scope Presets
 

@@ -1,5 +1,249 @@
 # AI Workflow Workbench / AI 工作流积木台
 
+> 部署说明已按当前仓库真实文件整理，详见下方“本地开发启动与部署说明”。
+
+## 本地开发启动与部署说明
+
+本节按当前仓库真实文件整理，避免把尚未完成的部署方式写成已完成能力。
+
+### 已识别模块
+
+| 模块 | 目录 / 文件 | 当前状态 |
+|------|-------------|----------|
+| 后端模块 | `backend/`, `backend/go.mod`, `backend/cmd/server/main.go` | Go + Gin + GORM，入口为 `go run ./cmd/server` |
+| 前端模块 | `frontend/`, `frontend/package.json`, `frontend/vite.config.ts` | Vue 3 + Vite，开发命令为 `npm run dev` |
+| MCP Server | `mcp-server/`, `mcp-server/go.mod` | Go stdio MCP Server，可 `go build .` |
+| external-agent-mock | `tools/external-agent-mock/`, `tools/external-agent-mock/go.mod` | Go CLI，可 `go build .` |
+| VS Code / Cursor 插件 | `ide-plugins/vscode-workbench-companion/package.json` | TypeScript VS Code Extension，可 `npm run compile` |
+| Docker | `docker-compose.yml`, `backend/Dockerfile`, `frontend/Dockerfile` | 已有 Docker 雏形，见下方“Docker 部署状态” |
+| Nginx | `frontend/nginx.conf` | 仅用于前端 Docker 镜像内的静态站点和反向代理 |
+| PM2 / systemd | 未发现 | 暂未提供，属于待完善部署方式 |
+| 环境变量示例 | `backend/.env.example`, `model-plunger/.env.example` | 后端和 Model Plunger 有示例；前端未发现 `.env.example` |
+
+### 环境要求
+
+- Go：后端 `backend/go.mod` 标记为 `go 1.25.0`，建议使用 Go 1.25 或更新版本；`mcp-server` 和 `external-agent-mock` 的 `go.mod` 标记为 Go 1.22。
+- Node.js：前端 Dockerfile 使用 `node:20-alpine`，VS Code 插件依赖 `@types/node ^20.11.0`，建议 Node.js 20 LTS。
+- npm：当前仓库使用 `package.json` / `package-lock.json`，未发现 pnpm/yarn 配置。
+- 数据库：默认 SQLite，后端通过 GORM 也预留 MySQL/PostgreSQL 驱动。默认数据文件为 `workbench.db`。
+- Git：用于获取仓库和版本管理。
+- VS Code / Cursor：可选，仅在调试或使用 `ide-plugins/vscode-workbench-companion` 时需要。
+- Docker：可选；当前 Docker 配置仍需按下方说明检查后使用。
+
+### 一键启动（Windows / PowerShell）
+
+仓库根目录提供了一键启停脚本：
+
+```powershell
+.\start-all.ps1
+```
+
+默认会尝试启动：
+
+- Model Plunger API：`http://localhost:8090`
+- Workbench 后端：`http://localhost:8080`
+- Workbench 前端：`http://localhost:5173`
+
+常用命令：
+
+```powershell
+.\start-all.ps1 -Restart
+.\start-all.ps1 -SkipModelPlunger
+.\start-all.ps1 -Visible
+.\stop-all.ps1
+```
+
+日志和 PID 文件会写入 `.run/`。如果在受限沙箱或安全软件环境下启动前端时出现 `esbuild spawn EPERM`，请在本机正常 PowerShell 中重试。
+
+### 手动启动后端
+
+后端入口来自 `backend/cmd/server/main.go`，默认端口来自 `APP_PORT`，默认是 `8080`。
+
+```bash
+cd backend
+go mod download
+go run ./cmd/server
+```
+
+健康检查：
+
+```bash
+curl http://localhost:8080/health
+```
+
+后端可用环境变量见 `backend/.env.example` 和 `backend/internal/config/config.go`：
+
+| 变量 | 默认值 | 说明 |
+|------|--------|------|
+| `APP_PORT` | `8080` | 后端监听端口 |
+| `APP_ENV` | `development` | 运行环境标记 |
+| `DB_DRIVER` | `sqlite` | `sqlite` / `mysql` / `postgres` |
+| `DB_DSN` | `workbench.db` | 数据库连接字符串或 SQLite 文件路径 |
+| `AES_SECRET` | `change-me-to-a-32-byte-secret-key` | 加密密钥，生产环境必须修改 |
+| `JWT_SECRET` | `jwt-secret-key-123` | JWT 密钥，生产环境必须修改 |
+| `LLM_TIMEOUT_SECONDS` | `90` | LLM 调用超时 |
+| `MODEL_PLUNGER_MODE` | `disabled` | Model Plunger 集成模式 |
+| `MODEL_PLUNGER_BASE_URL` | `http://localhost:8090` | Model Plunger API 地址 |
+| `MODEL_PLUNGER_API_KEY` | 空 | Model Plunger API Key |
+| `MODEL_PLUNGER_TIMEOUT_SECONDS` | `60` | Model Plunger 请求超时 |
+
+生产环境至少应设置新的 `AES_SECRET` 和 `JWT_SECRET`，并把 SQLite 文件或外部数据库持久化。
+
+### 手动启动前端
+
+前端脚本来自 `frontend/package.json`：
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+默认访问：
+
+```text
+http://localhost:5173
+```
+
+开发模式下，`frontend/vite.config.ts` 将以下路径代理到后端 `http://127.0.0.1:8080`：
+
+- `/api`
+- `/auth`
+- `/health`
+
+构建生产静态文件：
+
+```bash
+cd frontend
+npm run build
+```
+
+本地预览构建结果：
+
+```bash
+npm run preview
+```
+
+### MCP Server
+
+MCP Server 是协议桥，不是总控 Agent。构建命令：
+
+```bash
+cd mcp-server
+go build -o mcp-server .
+```
+
+运行时环境变量来自 `mcp-server/README.md`：
+
+| 变量 | 默认值 | 说明 |
+|------|--------|------|
+| `WORKBENCH_BASE_URL` | `http://localhost:8080` | Workbench 后端地址 |
+| `WORKBENCH_EXTERNAL_TOKEN` | 无，必填 | Web UI 生成的一次性外部控制 token |
+| `WORKBENCH_TIMEOUT_SECONDS` | `30` | HTTP 超时 |
+| `MCP_VERBOSE` | `false` | 是否输出详细 stderr 日志 |
+
+示例：
+
+```bash
+export WORKBENCH_BASE_URL=http://localhost:8080
+export WORKBENCH_EXTERNAL_TOKEN=your_external_control_token
+./mcp-server
+```
+
+### external-agent-mock
+
+`tools/external-agent-mock` 用于模拟外部 Codex / Cursor / Gemini / MiMo 等工具调用 Workbench External Control API。
+
+```bash
+cd tools/external-agent-mock
+go build .
+```
+
+常用环境变量 / 参数：
+
+| 变量 | 默认值 | 说明 |
+|------|--------|------|
+| `WORKBENCH_BASE_URL` | `http://localhost:8080` | Workbench 后端地址 |
+| `WORKBENCH_WORKFLOW_ID` | 无，必填 | 工作流 ID |
+| `WORKBENCH_EXTERNAL_TOKEN` | 无，必填 | 外部控制 token |
+| `WORKBENCH_NODE_ID` | `0` | 节点 ID，`0` 表示自动选择 |
+| `WORKBENCH_TRACE_ID` | 自动生成 | 外部 trace id |
+
+示例：
+
+```bash
+external-agent-mock run \
+  -base-url http://localhost:8080 \
+  -workflow-id 1 \
+  -token your_external_control_token
+```
+
+MiMo 模式是可选能力，需要额外配置 `MIMO_API_KEY`，不要把它视为默认部署依赖。
+
+### VS Code / Cursor 插件
+
+插件目录：
+
+```text
+ide-plugins/vscode-workbench-companion/
+```
+
+编译：
+
+```bash
+cd ide-plugins/vscode-workbench-companion
+npm install
+npm run compile
+```
+
+插件配置项来自 `package.json`：
+
+- `aiWorkflowWorkbench.baseUrl`，默认 `http://localhost:8080`
+- `aiWorkflowWorkbench.workflowId`
+- `aiWorkflowWorkbench.externalToken`
+- `aiWorkflowWorkbench.autoRefreshIntervalSeconds`，默认 `10`
+
+当前插件是 Companion / 观察与回写入口。部分新命令在 `PROJECT_STATUS.md` 中标记为 placeholder 或待完善时，应以状态文档为准。
+
+### Docker 部署状态
+
+仓库存在：
+
+- `docker-compose.yml`
+- `backend/Dockerfile`
+- `frontend/Dockerfile`
+- `frontend/nginx.conf`
+
+但当前 Docker 部署应视为“可选 / 待完善”，原因：
+
+1. `backend/go.mod` 标记 `go 1.25.0`，而 `backend/Dockerfile` 使用 `golang:1.22-alpine`，正式使用前需要统一 Go 版本。
+2. `docker-compose.yml` 的 `model-plunger-backend.build.context` 指向 `../../model-plunger`，这依赖当前机器的相邻目录结构，不是完全自包含部署。
+3. `frontend/nginx.conf` 已代理 `/api/` 和 `/health`，但前端登录接口使用 `/auth`，如用 Docker 前端镜像部署，需要确认并补充 `/auth` 反向代理。
+
+因此不建议把下面命令当作已验证的生产部署：
+
+```bash
+docker compose up --build
+```
+
+可作为后续完善方向：
+
+- 将 `backend/Dockerfile` 的 Go 镜像版本与 `backend/go.mod` 对齐；
+- 将 `model-plunger` build context 改为仓库内明确路径或改为外部可配置服务；
+- 在 `frontend/nginx.conf` 中补齐 `/auth` 代理；
+- 增加生产环境 `.env` 示例；
+- 增加 CI 中的 Docker build 验证。
+
+### 生产部署建议（当前未提供脚本）
+
+当前仓库未发现 systemd、PM2、独立 Nginx 站点配置或 CI/CD 部署脚本。若手动部署，可按以下方式拆分，但这些属于部署建议，不代表仓库已经提供完整自动化：
+
+1. 后端：`go build -o workbench-server ./cmd/server` 后以 systemd、Supervisor 或容器运行。
+2. 前端：`npm run build` 后用 Nginx 托管 `frontend/dist`，并反向代理 `/api`、`/auth`、`/health` 到后端。
+3. 数据：SQLite 文件需挂载持久化目录；如果改用 MySQL/PostgreSQL，设置 `DB_DRIVER` 和 `DB_DSN`。
+4. 安全：生产环境必须替换 `AES_SECRET`、`JWT_SECRET`、`MODEL_PLUNGER_API_KEY` 等默认值。
+5. 外部入口：MCP Server、external-agent-mock、VS Code/Cursor 插件都依赖 Web UI 生成的 external control token。
+
 > **一句话定位**：可视化 AI Workflow Harness 工程平台 —— 给 AI 做复杂任务用的可视化 Harness，而不是封闭式 AI Agent。
 
 AI Workflow Workbench 不是普通 AI 聊天工具，也不是单一 AI 生成器。它是一个「可视化 AI Workflow Harness 工程平台」，负责：工作流拆解、节点依赖编排、状态追踪、上下文记忆、API 契约锁定、渐进式上下文披露、外部 AI 工具接入、外部结果回写、执行审计、交付中心、质量门禁、版本回滚。

@@ -367,6 +367,294 @@ func toolDefinitions() []Tool {
 				Required: []string{"workflow_id"},
 			},
 		},
+		{
+			Name:        "workflow_entry",
+			Description: "Lightweight entry point. Pass a user prompt to get recommended actions (create/view/attach workflow) and detected task type. No LLM call, keyword-based detection.",
+			InputSchema: ToolInputSchema{
+				Type: "object",
+				Properties: map[string]interface{}{
+					"user_prompt": map[string]interface{}{
+						"type":        "string",
+						"description": "The user's requirement or task description",
+					},
+					"agent_name": map[string]interface{}{
+						"type":        "string",
+						"description": "Name of the external agent (e.g. MiMo, Codex)",
+					},
+					"agent_source": map[string]interface{}{
+						"type":        "string",
+						"description": "Source of the agent (e.g. api, mcp_client, ide_plugin)",
+					},
+				},
+				Required: []string{"user_prompt"},
+			},
+		},
+		{
+			Name:        "create_workflow_from_prompt",
+			Description: "Create a new workflow from a user prompt using built-in templates. Workbench auto-detects task type and creates appropriate nodes. Returns workflow_id, token, and web_url.",
+			InputSchema: ToolInputSchema{
+				Type: "object",
+				Properties: map[string]interface{}{
+					"user_prompt": map[string]interface{}{
+						"type":        "string",
+						"description": "The user's requirement",
+					},
+					"agent_name": map[string]interface{}{
+						"type":        "string",
+						"description": "Agent name",
+					},
+					"agent_source": map[string]interface{}{
+						"type":        "string",
+						"description": "Agent source",
+					},
+					"delivery_type": map[string]interface{}{
+						"type":        "string",
+						"description": "Override delivery type (code_project, image_result, video_result, document_result)",
+					},
+				},
+				Required: []string{"user_prompt"},
+			},
+		},
+		{
+			Name:        "create_custom_workflow",
+			Description: "Create a custom workflow with user-defined nodes and edges. Requires agent_control_style=orchestrator. Advanced mode for external orchestrator agents.",
+			InputSchema: ToolInputSchema{
+				Type: "object",
+				Properties: map[string]interface{}{
+					"user_prompt": map[string]interface{}{
+						"type":        "string",
+						"description": "The user's requirement",
+					},
+					"agent_name": map[string]interface{}{
+						"type":        "string",
+						"description": "Agent name",
+					},
+					"workflow_schema": map[string]interface{}{
+						"type":        "object",
+						"description": "Schema with nodes[] and edges[] arrays",
+						"properties": map[string]interface{}{
+							"nodes": map[string]interface{}{"type": "array"},
+							"edges": map[string]interface{}{"type": "array"},
+						},
+					},
+				},
+				Required: []string{"user_prompt", "workflow_schema"},
+			},
+		},
+		{
+			Name:        "report_progress",
+			Description: "Lightweight telemetry: report progress on a running node. Updates node status and pushes SSE to Web UI. Message limited to 100 chars.",
+			InputSchema: ToolInputSchema{
+				Type: "object",
+				Properties: map[string]interface{}{
+					"workflow_id": map[string]interface{}{
+						"type":        "string",
+						"description": "The workflow ID",
+					},
+					"node_id": map[string]interface{}{
+						"type":        "string",
+						"description": "The node ID being worked on",
+					},
+					"status": map[string]interface{}{
+						"type":        "string",
+						"description": "Node status (running, failed)",
+					},
+					"progress": map[string]interface{}{
+						"type":        "number",
+						"description": "Progress 0-100",
+					},
+					"message": map[string]interface{}{
+						"type":        "string",
+						"description": "Short progress message (max 100 chars)",
+					},
+					"agent_name": map[string]interface{}{
+						"type":        "string",
+						"description": "Agent name",
+					},
+				},
+				Required: []string{"workflow_id", "status"},
+			},
+		},
+		{
+			Name:        "complete_node",
+			Description: "Lightweight telemetry: mark a node as completed with output summary, workspace path, and artifacts. Updates node, writes execution log, pushes SSE.",
+			InputSchema: ToolInputSchema{
+				Type: "object",
+				Properties: map[string]interface{}{
+					"workflow_id": map[string]interface{}{
+						"type":        "string",
+						"description": "The workflow ID",
+					},
+					"node_id": map[string]interface{}{
+						"type":        "string",
+						"description": "The node ID to complete",
+					},
+					"output_summary": map[string]interface{}{
+						"type":        "string",
+						"description": "Short summary of the node output",
+					},
+					"artifacts": map[string]interface{}{
+						"type":        "array",
+						"description": "Array of artifact objects with artifact_type, title, content_text",
+					},
+					"agent_name": map[string]interface{}{
+						"type":        "string",
+						"description": "Agent name",
+					},
+				},
+				Required: []string{"workflow_id", "node_id", "status"},
+			},
+		},
+		{
+			Name:        "generate_agent_prompt",
+			Description: "Generate a ready-to-paste prompt for an external agent to connect to a workflow. Returns prompt text, token, connection JSON. Token shown only once.",
+			InputSchema: ToolInputSchema{
+				Type: "object",
+				Properties: map[string]interface{}{
+					"workflow_id": map[string]interface{}{
+						"type":        "string",
+						"description": "The workflow ID",
+					},
+					"agent_type": map[string]interface{}{
+						"type":        "string",
+						"description": "Agent type (gemini, codex, mimo, cursor, claude_code, generic)",
+					},
+					"mode": map[string]interface{}{
+						"type":        "string",
+						"description": "Connection mode: telemetry or orchestrator",
+					},
+					"permission_template": map[string]interface{}{
+						"type":        "string",
+						"description": "Permission template: readonly, telemetry_progress, telemetry_executor, external_orchestrator",
+					},
+				},
+				Required: []string{"workflow_id"},
+			},
+		},
+		{
+			Name:        "create_connection_code",
+			Description: "Create a one-time connection code for a workflow. The code can be exchanged by an external agent for a short-lived token. Code expires in 5 minutes by default.",
+			InputSchema: ToolInputSchema{
+				Type: "object",
+				Properties: map[string]interface{}{
+					"workflow_id": map[string]interface{}{
+						"type":        "string",
+						"description": "The workflow ID",
+					},
+					"agent_name": map[string]interface{}{
+						"type":        "string",
+						"description": "Agent name",
+					},
+					"mode": map[string]interface{}{
+						"type":        "string",
+						"description": "Connection mode: telemetry or orchestrator",
+					},
+				},
+				Required: []string{"workflow_id"},
+			},
+		},
+		{
+			Name:        "exchange_connection_code",
+			Description: "Exchange a one-time connection code for a workflow token. The code is single-use and expires after 5 minutes. Returns workflow_id, token, and allowed tools.",
+			InputSchema: ToolInputSchema{
+				Type: "object",
+				Properties: map[string]interface{}{
+					"connection_code": map[string]interface{}{
+						"type":        "string",
+						"description": "The 6-character connection code",
+					},
+					"agent_name": map[string]interface{}{
+						"type":        "string",
+						"description": "Agent name",
+					},
+					"agent_source": map[string]interface{}{
+						"type":        "string",
+						"description": "Agent source",
+					},
+				},
+				Required: []string{"connection_code"},
+			},
+		},
+		{
+			Name:        "delete_node",
+			Description: "Delete a workflow node. Handles downstream dependency marking. Requires a reason. Use delete_mode to control behavior: delete_and_mark_downstream_dirty (default), delete_node_and_edges, or disable_node.",
+			InputSchema: ToolInputSchema{
+				Type: "object",
+				Properties: map[string]interface{}{
+					"workflow_id":  map[string]interface{}{"type": "string", "description": "The workflow ID"},
+					"node_id":      map[string]interface{}{"type": "string", "description": "The node ID to delete"},
+					"delete_mode":  map[string]interface{}{"type": "string", "description": "delete_and_mark_downstream_dirty | delete_node_and_edges | disable_node"},
+					"reason":       map[string]interface{}{"type": "string", "description": "Reason for deletion"},
+				},
+				Required: []string{"workflow_id", "node_id", "reason"},
+			},
+		},
+		{
+			Name:        "create_edge",
+			Description: "Create a dependency edge between two nodes. The edge represents data flow: source node output feeds into target node input. Supports edge types: data_dependency, artifact_dependency, contract_dependency, context_dependency, quality_dependency, control_dependency. Cycle detection is enforced.",
+			InputSchema: ToolInputSchema{
+				Type: "object",
+				Properties: map[string]interface{}{
+					"workflow_id":    map[string]interface{}{"type": "string", "description": "The workflow ID"},
+					"source_node_id": map[string]interface{}{"type": "string", "description": "Source node ID (upstream)"},
+					"target_node_id": map[string]interface{}{"type": "string", "description": "Target node ID (downstream)"},
+					"edge_type":      map[string]interface{}{"type": "string", "description": "Edge type (default: data_dependency)"},
+					"required":       map[string]interface{}{"type": "boolean", "description": "Whether this dependency is required (default: true)"},
+				},
+				Required: []string{"workflow_id", "source_node_id", "target_node_id"},
+			},
+		},
+		{
+			Name:        "delete_edge",
+			Description: "Delete a dependency edge. If the edge is required, the target node will be marked as input_dirty.",
+			InputSchema: ToolInputSchema{
+				Type: "object",
+				Properties: map[string]interface{}{
+					"workflow_id": map[string]interface{}{"type": "string", "description": "The workflow ID"},
+					"edge_id":     map[string]interface{}{"type": "string", "description": "The edge ID to delete"},
+				},
+				Required: []string{"workflow_id", "edge_id"},
+			},
+		},
+		{
+			Name:        "update_edge",
+			Description: "Update an edge's type, required flag, or status. If changed, the target node will be marked input_dirty.",
+			InputSchema: ToolInputSchema{
+				Type: "object",
+				Properties: map[string]interface{}{
+					"workflow_id": map[string]interface{}{"type": "string", "description": "The workflow ID"},
+					"edge_id":     map[string]interface{}{"type": "string", "description": "The edge ID"},
+					"edge_type":   map[string]interface{}{"type": "string", "description": "New edge type"},
+					"required":    map[string]interface{}{"type": "boolean", "description": "New required flag"},
+					"status":      map[string]interface{}{"type": "string", "description": "New status (active/disabled/broken)"},
+				},
+				Required: []string{"workflow_id", "edge_id"},
+			},
+		},
+		{
+			Name:        "get_edge",
+			Description: "Get details of a specific dependency edge.",
+			InputSchema: ToolInputSchema{
+				Type: "object",
+				Properties: map[string]interface{}{
+					"workflow_id": map[string]interface{}{"type": "string", "description": "The workflow ID"},
+					"edge_id":     map[string]interface{}{"type": "string", "description": "The edge ID"},
+				},
+				Required: []string{"workflow_id", "edge_id"},
+			},
+		},
+		{
+			Name:        "list_node_inputs",
+			Description: "List all input sources (incoming edges) for a node. Shows upstream nodes, edge types, required flags, and input snapshots. Use this to understand what data a node depends on.",
+			InputSchema: ToolInputSchema{
+				Type: "object",
+				Properties: map[string]interface{}{
+					"workflow_id": map[string]interface{}{"type": "string", "description": "The workflow ID"},
+					"node_id":     map[string]interface{}{"type": "string", "description": "The node ID"},
+				},
+				Required: []string{"workflow_id", "node_id"},
+			},
+		},
 	}
 }
 
@@ -407,6 +695,34 @@ func (s *MCPServer) handleToolCall(params CallToolParams) CallToolResult {
 		return s.toolGetDeliveryArtifacts(args)
 	case "run_contract_check":
 		return s.toolRunContractCheck(args)
+	case "workflow_entry":
+		return s.toolWorkflowEntry(args)
+	case "create_workflow_from_prompt":
+		return s.toolCreateWorkflowFromPrompt(args)
+	case "create_custom_workflow":
+		return s.toolCreateCustomWorkflow(args)
+	case "report_progress":
+		return s.toolReportProgress(args)
+	case "complete_node":
+		return s.toolCompleteNode(args)
+	case "generate_agent_prompt":
+		return s.toolGenerateAgentPrompt(args)
+	case "create_connection_code":
+		return s.toolCreateConnectionCode(args)
+	case "exchange_connection_code":
+		return s.toolExchangeConnectionCode(args)
+	case "delete_node":
+		return s.toolDeleteNode(args)
+	case "create_edge":
+		return s.toolCreateEdge(args)
+	case "delete_edge":
+		return s.toolDeleteEdge(args)
+	case "update_edge":
+		return s.toolUpdateEdge(args)
+	case "get_edge":
+		return s.toolGetEdge(args)
+	case "list_node_inputs":
+		return s.toolListNodeInputs(args)
 	default:
 		return toolErrorResult(fmt.Sprintf("unknown tool: %s", params.Name))
 	}
@@ -661,6 +977,301 @@ func (s *MCPServer) toolRunContractCheck(args map[string]interface{}) CallToolRe
 	data, err := s.client.RunContractCheck(workflowID)
 	if err != nil {
 		return toolErrorResult(fmt.Sprintf("run contract check failed: %v", err))
+	}
+	return toolTextResult(prettyJSON(data))
+}
+
+func (s *MCPServer) toolWorkflowEntry(args map[string]interface{}) CallToolResult {
+	userPrompt := getString(args, "user_prompt")
+	if userPrompt == "" {
+		return toolErrorResult("user_prompt is required")
+	}
+	body := map[string]interface{}{
+		"user_prompt": userPrompt,
+	}
+	if v := getString(args, "agent_name"); v != "" {
+		body["agent_name"] = v
+	}
+	if v := getString(args, "agent_source"); v != "" {
+		body["agent_source"] = v
+	}
+	data, err := s.client.WorkflowEntry(body)
+	if err != nil {
+		return toolErrorResult(fmt.Sprintf("workflow entry failed: %v", err))
+	}
+	return toolTextResult(prettyJSON(data))
+}
+
+func (s *MCPServer) toolCreateWorkflowFromPrompt(args map[string]interface{}) CallToolResult {
+	userPrompt := getString(args, "user_prompt")
+	if userPrompt == "" {
+		return toolErrorResult("user_prompt is required")
+	}
+	body := map[string]interface{}{
+		"user_prompt": userPrompt,
+	}
+	if v := getString(args, "agent_name"); v != "" {
+		body["agent_name"] = v
+	}
+	if v := getString(args, "agent_source"); v != "" {
+		body["agent_source"] = v
+	}
+	if v := getString(args, "delivery_type"); v != "" {
+		body["delivery_type"] = v
+	}
+	data, err := s.client.CreateWorkflowFromPrompt(body)
+	if err != nil {
+		return toolErrorResult(fmt.Sprintf("create workflow from prompt failed: %v", err))
+	}
+	return toolTextResult(prettyJSON(data))
+}
+
+func (s *MCPServer) toolCreateCustomWorkflow(args map[string]interface{}) CallToolResult {
+	userPrompt := getString(args, "user_prompt")
+	if userPrompt == "" {
+		return toolErrorResult("user_prompt is required")
+	}
+	body := map[string]interface{}{
+		"user_prompt":        userPrompt,
+		"agent_control_style": "orchestrator",
+	}
+	if v := getString(args, "agent_name"); v != "" {
+		body["agent_name"] = v
+	}
+	if schema, ok := args["workflow_schema"]; ok {
+		body["workflow_schema"] = schema
+	}
+	data, err := s.client.CreateCustomWorkflow(body)
+	if err != nil {
+		return toolErrorResult(fmt.Sprintf("create custom workflow failed: %v", err))
+	}
+	return toolTextResult(prettyJSON(data))
+}
+
+func (s *MCPServer) toolReportProgress(args map[string]interface{}) CallToolResult {
+	workflowID := getString(args, "workflow_id")
+	if workflowID == "" {
+		return toolErrorResult("workflow_id is required")
+	}
+	status := getString(args, "status")
+	if status == "" {
+		return toolErrorResult("status is required")
+	}
+	body := map[string]interface{}{
+		"status": status,
+	}
+	if v := getString(args, "node_id"); v != "" {
+		body["node_id"] = toUint(v)
+	}
+	if v := getIntDefault(args, "progress", 0); v > 0 {
+		body["progress"] = v
+	}
+	if v := getString(args, "message"); v != "" {
+		body["message"] = v
+	}
+	if v := getString(args, "agent_name"); v != "" {
+		body["agent_name"] = v
+	}
+	data, err := s.client.TelemetryProgress(workflowID, body)
+	if err != nil {
+		return toolErrorResult(fmt.Sprintf("report progress failed: %v", err))
+	}
+	return toolTextResult(prettyJSON(data))
+}
+
+func (s *MCPServer) toolCompleteNode(args map[string]interface{}) CallToolResult {
+	workflowID := getString(args, "workflow_id")
+	if workflowID == "" {
+		return toolErrorResult("workflow_id is required")
+	}
+	nodeID := getString(args, "node_id")
+	if nodeID == "" {
+		return toolErrorResult("node_id is required")
+	}
+	body := map[string]interface{}{
+		"node_id": toUint(nodeID),
+		"status":  getStringDefault(args, "status", "completed"),
+	}
+	if v := getString(args, "output_summary"); v != "" {
+		body["output_summary"] = v
+	}
+	if v := getString(args, "agent_name"); v != "" {
+		body["agent_name"] = v
+	}
+	if arts, ok := args["artifacts"]; ok {
+		body["artifacts"] = arts
+	}
+	data, err := s.client.TelemetryComplete(workflowID, body)
+	if err != nil {
+		return toolErrorResult(fmt.Sprintf("complete node failed: %v", err))
+	}
+	return toolTextResult(prettyJSON(data))
+}
+
+func (s *MCPServer) toolGenerateAgentPrompt(args map[string]interface{}) CallToolResult {
+	workflowID := getString(args, "workflow_id")
+	if workflowID == "" {
+		return toolErrorResult("workflow_id is required")
+	}
+	body := map[string]interface{}{}
+	if v := getString(args, "agent_type"); v != "" {
+		body["agent_type"] = v
+		body["agent_name"] = v
+		body["agent_source"] = v
+	}
+	if v := getString(args, "mode"); v != "" {
+		body["mode"] = v
+	}
+	if v := getString(args, "permission_template"); v != "" {
+		body["permission_template"] = v
+	}
+	data, err := s.client.GenerateAgentPrompt(workflowID, body)
+	if err != nil {
+		return toolErrorResult(fmt.Sprintf("generate agent prompt failed: %v", err))
+	}
+	return toolTextResult(prettyJSON(data))
+}
+
+func (s *MCPServer) toolCreateConnectionCode(args map[string]interface{}) CallToolResult {
+	workflowID := getString(args, "workflow_id")
+	if workflowID == "" {
+		return toolErrorResult("workflow_id is required")
+	}
+	body := map[string]interface{}{}
+	if v := getString(args, "agent_name"); v != "" {
+		body["agent_name"] = v
+	}
+	if v := getString(args, "mode"); v != "" {
+		body["mode"] = v
+	}
+	data, err := s.client.CreateConnectionCode(workflowID, body)
+	if err != nil {
+		return toolErrorResult(fmt.Sprintf("create connection code failed: %v", err))
+	}
+	return toolTextResult(prettyJSON(data))
+}
+
+func (s *MCPServer) toolExchangeConnectionCode(args map[string]interface{}) CallToolResult {
+	code := getString(args, "connection_code")
+	if code == "" {
+		return toolErrorResult("connection_code is required")
+	}
+	body := map[string]interface{}{
+		"connection_code": code,
+	}
+	if v := getString(args, "agent_name"); v != "" {
+		body["agent_name"] = v
+	}
+	if v := getString(args, "agent_source"); v != "" {
+		body["agent_source"] = v
+	}
+	data, err := s.client.ExchangeConnectionCode(body)
+	if err != nil {
+		return toolErrorResult(fmt.Sprintf("exchange connection code failed: %v", err))
+	}
+	return toolTextResult(prettyJSON(data))
+}
+
+func (s *MCPServer) toolDeleteNode(args map[string]interface{}) CallToolResult {
+	workflowID := getString(args, "workflow_id")
+	nodeID := getString(args, "node_id")
+	reason := getString(args, "reason")
+	if workflowID == "" || nodeID == "" || reason == "" {
+		return toolErrorResult("workflow_id, node_id, and reason are required")
+	}
+	body := map[string]interface{}{
+		"delete_mode": getStringDefault(args, "delete_mode", "delete_and_mark_downstream_dirty"),
+		"reason":      reason,
+	}
+	data, err := s.client.Do("DELETE", fmt.Sprintf("/api/external/workflows/%s/nodes/%s", workflowID, nodeID), body)
+	if err != nil {
+		return toolErrorResult(fmt.Sprintf("delete node failed: %v", err))
+	}
+	return toolTextResult(prettyJSON(data))
+}
+
+func (s *MCPServer) toolCreateEdge(args map[string]interface{}) CallToolResult {
+	workflowID := getString(args, "workflow_id")
+	sourceNodeID := getString(args, "source_node_id")
+	targetNodeID := getString(args, "target_node_id")
+	if workflowID == "" || sourceNodeID == "" || targetNodeID == "" {
+		return toolErrorResult("workflow_id, source_node_id, and target_node_id are required")
+	}
+	body := map[string]interface{}{
+		"source_node_id": toUint(sourceNodeID),
+		"target_node_id": toUint(targetNodeID),
+	}
+	if v := getString(args, "edge_type"); v != "" {
+		body["edge_type"] = v
+	}
+	if v, ok := args["required"]; ok {
+		body["required"] = v
+	}
+	data, err := s.client.Do("POST", fmt.Sprintf("/api/external/workflows/%s/edges", workflowID), body)
+	if err != nil {
+		return toolErrorResult(fmt.Sprintf("create edge failed: %v", err))
+	}
+	return toolTextResult(prettyJSON(data))
+}
+
+func (s *MCPServer) toolDeleteEdge(args map[string]interface{}) CallToolResult {
+	workflowID := getString(args, "workflow_id")
+	edgeID := getString(args, "edge_id")
+	if workflowID == "" || edgeID == "" {
+		return toolErrorResult("workflow_id and edge_id are required")
+	}
+	data, err := s.client.Do("DELETE", fmt.Sprintf("/api/external/workflows/%s/edges/%s", workflowID, edgeID), nil)
+	if err != nil {
+		return toolErrorResult(fmt.Sprintf("delete edge failed: %v", err))
+	}
+	return toolTextResult(prettyJSON(data))
+}
+
+func (s *MCPServer) toolUpdateEdge(args map[string]interface{}) CallToolResult {
+	workflowID := getString(args, "workflow_id")
+	edgeID := getString(args, "edge_id")
+	if workflowID == "" || edgeID == "" {
+		return toolErrorResult("workflow_id and edge_id are required")
+	}
+	body := map[string]interface{}{}
+	if v := getString(args, "edge_type"); v != "" {
+		body["edge_type"] = v
+	}
+	if v, ok := args["required"]; ok {
+		body["required"] = v
+	}
+	if v := getString(args, "status"); v != "" {
+		body["status"] = v
+	}
+	data, err := s.client.Do("PATCH", fmt.Sprintf("/api/external/workflows/%s/edges/%s", workflowID, edgeID), body)
+	if err != nil {
+		return toolErrorResult(fmt.Sprintf("update edge failed: %v", err))
+	}
+	return toolTextResult(prettyJSON(data))
+}
+
+func (s *MCPServer) toolGetEdge(args map[string]interface{}) CallToolResult {
+	workflowID := getString(args, "workflow_id")
+	edgeID := getString(args, "edge_id")
+	if workflowID == "" || edgeID == "" {
+		return toolErrorResult("workflow_id and edge_id are required")
+	}
+	data, err := s.client.GetEdge(workflowID, edgeID)
+	if err != nil {
+		return toolErrorResult(fmt.Sprintf("get edge failed: %v", err))
+	}
+	return toolTextResult(prettyJSON(data))
+}
+
+func (s *MCPServer) toolListNodeInputs(args map[string]interface{}) CallToolResult {
+	workflowID := getString(args, "workflow_id")
+	nodeID := getString(args, "node_id")
+	if workflowID == "" || nodeID == "" {
+		return toolErrorResult("workflow_id and node_id are required")
+	}
+	data, err := s.client.Do("GET", fmt.Sprintf("/api/external/workflows/%s/nodes/%s/inputs", workflowID, nodeID), nil)
+	if err != nil {
+		return toolErrorResult(fmt.Sprintf("list node inputs failed: %v", err))
 	}
 	return toolTextResult(prettyJSON(data))
 }

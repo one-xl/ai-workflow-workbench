@@ -1,6 +1,6 @@
 import { http, unwrap } from './http'
 import axios from 'axios'
-import type { DeliveryInfo, ExecutionLog, ExternalEvent, ModelProvider, PromptTemplate, Workflow, WorkflowDetail, WorkflowNode, WorkflowSuggestion } from '../types'
+import type { DeleteNodeResponse, DeliveryInfo, ExecutionLog, ExternalEvent, ModelProvider, NodeInputsResponse, PromptTemplate, Workflow, WorkflowDetail, WorkflowEdge, WorkflowNode, WorkflowSuggestion } from '../types'
 
 const authHttp = axios.create({ timeout: 15000 })
 
@@ -16,11 +16,29 @@ export const api = {
   cancelWorkflow: (id: number) => unwrap<{ canceled: boolean }>(http.post(`/workflows/${id}/cancel`)),
   exportWorkflow: (id: number, format = 'markdown') => http.get(`/workflows/${id}/export?format=${format}`, { responseType: 'text' }),
   suggestNextAction: (id: number, selectedNodeId?: number) => unwrap<WorkflowSuggestion>(http.post(`/workflows/${id}/suggest-next-action`, { selected_node_id: selectedNodeId || 0 })),
+  displaySummary: (id: number) => unwrap<any>(http.get(`/workflows/${id}/display-summary`)),
+  setDisplayMode: (id: number, payload: { display_mode?: string; delivery_open_mode?: string; result_preview_mode?: string }) => unwrap<any>(http.post(`/workflows/${id}/display-mode`, payload)),
+  artifactTree: (id: number) => unwrap<any>(http.get(`/workflows/${id}/artifact-tree`)),
+  mediaPreview: (id: number) => unwrap<any>(http.get(`/workflows/${id}/media-preview`)),
   updateNode: (workflowId: number, nodeId: number, payload: Partial<WorkflowNode>) => unwrap<WorkflowNode>(http.put(`/workflows/${workflowId}/nodes/${nodeId}`, payload)),
   updatePosition: (workflowId: number, nodeId: number, x: number, y: number) => unwrap(http.put(`/workflows/${workflowId}/nodes/${nodeId}/position`, { x_position: x, y_position: y })),
   runNode: (workflowId: number, nodeId: number) => unwrap<WorkflowNode>(http.post(`/workflows/${workflowId}/nodes/${nodeId}/run`)),
   skipNode: (workflowId: number, nodeId: number) => unwrap<WorkflowNode>(http.post(`/workflows/${workflowId}/nodes/${nodeId}/skip`)),
   decomposeNode: (workflowId: number, nodeId: number) => unwrap<WorkflowNode[]>(http.post(`/workflows/${workflowId}/nodes/${nodeId}/decompose`)),
+
+  // Node deletion
+  deleteNode: (workflowId: number, nodeId: number, payload: { delete_mode?: string; reason?: string; force?: boolean }) => unwrap<DeleteNodeResponse>(http.delete(`/workflows/${workflowId}/nodes/${nodeId}`, { data: payload })),
+
+  // Node inputs
+  listNodeInputs: (workflowId: number, nodeId: number) => unwrap<NodeInputsResponse>(http.get(`/workflows/${workflowId}/nodes/${nodeId}/inputs`)),
+
+  // Edge CRUD
+  listEdges: (workflowId: number) => unwrap<WorkflowEdge[]>(http.get(`/workflows/${workflowId}/edges`)),
+  createEdge: (workflowId: number, payload: { source_node_id: number; target_node_id: number; edge_type?: string; required?: boolean; data_mapping?: any }) => unwrap<WorkflowEdge>(http.post(`/workflows/${workflowId}/edges`, payload)),
+  getEdge: (workflowId: number, edgeId: number) => unwrap<WorkflowEdge>(http.get(`/workflows/${workflowId}/edges/${edgeId}`)),
+  updateEdge: (workflowId: number, edgeId: number, payload: any) => unwrap<WorkflowEdge>(http.patch(`/workflows/${workflowId}/edges/${edgeId}`, payload)),
+  deleteEdge: (workflowId: number, edgeId: number) => unwrap<{ deleted_edge_id: number }>(http.delete(`/workflows/${workflowId}/edges/${edgeId}`)),
+
   providers: () => unwrap<ModelProvider[]>(http.get('/model-providers')),
   createProvider: (payload: any) => unwrap<ModelProvider>(http.post('/model-providers', payload)),
   updateProvider: (id: number, payload: any) => unwrap<ModelProvider>(http.put(`/model-providers/${id}`, payload)),
@@ -92,4 +110,9 @@ export const api = {
   mpChat: (payload: any) => unwrap<any>(http.post('/model-plunger/chat/completions', payload)),
   mpGenerateConfig: (payload: any) => unwrap<any>(http.post('/model-plunger/config/generate', payload)),
   mpLogs: (params?: any) => unwrap<any[]>(http.get('/model-plunger/model-call-logs', { params })),
+
+  // Agent Connection APIs
+  generateConnectPrompt: (workflowId: number, payload: any) => unwrap<any>(http.post(`/workflows/${workflowId}/external-agent/connect-prompt`, payload)),
+  createConnectionCode: (workflowId: number, payload: any) => unwrap<any>(http.post(`/workflows/${workflowId}/external-agent/connection-code`, payload)),
+  exchangeConnectionCode: (payload: { connection_code: string; agent_name?: string; agent_source?: string }) => unwrap<any>(http.post('/external/agent-connections/exchange', payload)),
 }

@@ -255,6 +255,38 @@ export class WorkbenchClient {
     return { result: parsed.result, issues: parsed.issues || [] };
   }
 
+  async workflowEntry(params: any): Promise<any> {
+    return httpRequest('POST', `${this.baseUrl}/api/external/workflow-entry`, this.token, params);
+  }
+
+  async createWorkflowFromPrompt(params: any): Promise<any> {
+    return httpRequest('POST', `${this.baseUrl}/api/external/workflows/create-from-prompt`, this.token, params);
+  }
+
+  async telemetryProgress(workflowId: string, params: any): Promise<any> {
+    return httpRequest('POST', `${this.baseUrl}/api/external/workflows/${workflowId}/telemetry/progress`, this.token, params);
+  }
+
+  async telemetryComplete(workflowId: string, params: any): Promise<any> {
+    return httpRequest('POST', `${this.baseUrl}/api/external/workflows/${workflowId}/telemetry/complete`, this.token, params);
+  }
+
+  async attachAgent(workflowId: string, params: any): Promise<any> {
+    return httpRequest('POST', `${this.baseUrl}/api/external/workflows/${workflowId}/attach-agent`, this.token, params);
+  }
+
+  async generateAgentPrompt(workflowId: string, params: any): Promise<any> {
+    return httpRequest('POST', `${this.baseUrl}/api/workflows/${workflowId}/external-agent/connect-prompt`, this.token, params);
+  }
+
+  async createConnectionCode(workflowId: string, params: any): Promise<any> {
+    return httpRequest('POST', `${this.baseUrl}/api/workflows/${workflowId}/external-agent/connection-code`, this.token, params);
+  }
+
+  async exchangeConnectionCode(params: any): Promise<any> {
+    return httpRequest('POST', `${this.baseUrl}/api/external/agent-connections/exchange`, '', params);
+  }
+
   async checkHealth(): Promise<boolean> {
     try {
       await httpRequest('GET', `${this.baseUrl}/health`, '');

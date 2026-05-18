@@ -61,6 +61,20 @@ type externalContextUpdate struct {
 	Summary     string `json:"summary"`
 }
 
+type externalWorkspacePayload struct {
+	Mode        string `json:"mode"`
+	Path        string `json:"path"`
+	Openable    bool   `json:"openable"`
+	Description string `json:"description"`
+}
+
+type externalDeliveryPayload struct {
+	OpenMode     string `json:"open_mode"`
+	DownloadURL  string `json:"download_url"`
+	ArtifactRoot string `json:"artifact_root"`
+	PackageReady bool   `json:"package_ready"`
+}
+
 type externalNodeOutputRequest struct {
 	Output               string                    `json:"output"`
 	OutputSummary        string                    `json:"output_summary"`
@@ -74,6 +88,8 @@ type externalNodeOutputRequest struct {
 	Artifacts            []externalArtifactPayload `json:"artifacts"`
 	ContextUpdates       []externalContextUpdate   `json:"context_updates"`
 	ContractCandidates   []externalContextUpdate   `json:"contract_candidates"`
+	Workspace            externalWorkspacePayload  `json:"workspace"`
+	Delivery             externalDeliveryPayload   `json:"delivery"`
 	Issues               []string                  `json:"issues"`
 }
 
@@ -192,8 +208,8 @@ func (h *Handler) ExternalWorkflowNodes(c *gin.Context) {
 	}
 	var nodes []model.WorkflowNode
 	var edges []model.WorkflowEdge
-	h.Service.DB.Where("workflow_id = ?", workflow.ID).Order("order_index asc").Find(&nodes)
-	h.Service.DB.Where("workflow_id = ?", workflow.ID).Find(&edges)
+	h.Service.DB.Where("workflow_id = ? AND deleted_at IS NULL", workflow.ID).Order("order_index asc").Find(&nodes)
+	h.Service.DB.Where("workflow_id = ? AND deleted_at IS NULL", workflow.ID).Find(&edges)
 	response.OK(c, gin.H{"nodes": nodes, "edges": edges})
 }
 
@@ -314,6 +330,12 @@ func (h *Handler) ExternalWriteNodeOutput(c *gin.Context) {
 		if err := tx.Model(&node).Updates(updates).Error; err != nil {
 			return err
 		}
+		workflowUpdates := externalWorkflowDisplayUpdates(workflow, req)
+		if len(workflowUpdates) > 0 {
+			if err := tx.Model(&model.Workflow{}).Where("id = ?", workflow.ID).Updates(workflowUpdates).Error; err != nil {
+				return err
+			}
+		}
 		for _, artifact := range req.Artifacts {
 			title := defaultString(artifact.Title, node.Title)
 			format := defaultString(artifact.Format, "plain")
@@ -346,11 +368,11 @@ func (h *Handler) ExternalWriteNodeOutput(c *gin.Context) {
 					UserID: workflow.UserID, WorkflowID: workflow.ID, NodeID: &nodeID,
 					Name: title, ArtifactType: artifact.ArtifactType, Content: artifact.ContentText,
 					ContentJSON: artifact.ContentJSON,
-					Format: format, Source: "external", ExternalTraceID: req.ExternalTraceID,
-					GeneratedBy: defaultString(req.GeneratedBy, "external_agent"),
-					ExecutorType: defaultString(req.ExecutorType, "external_agent"),
+					Format:      format, Source: "external", ExternalTraceID: req.ExternalTraceID,
+					GeneratedBy:      defaultString(req.GeneratedBy, "external_agent"),
+					ExecutorType:     defaultString(req.ExecutorType, "external_agent"),
 					ValidationStatus: validationStatusForWarnings(warnings),
-					PreviewURL: artifact.PreviewURL, DownloadURL: artifact.DownloadURL,
+					PreviewURL:       artifact.PreviewURL, DownloadURL: artifact.DownloadURL,
 				}).Error; err != nil {
 					return err
 				}
@@ -387,6 +409,10 @@ func (h *Handler) ExternalWriteNodeOutput(c *gin.Context) {
 	}
 	for _, warning := range warnings {
 		h.saveExternalEvent(workflow.ID, &nodeID, "external_writeback_warning", warning, req.ExternalTraceID, nil)
+	}
+	if req.Workspace.Mode != "" && req.Workspace.Mode != "none" {
+		payload, _ := json.Marshal(req.Workspace)
+		h.saveExternalEvent(workflow.ID, &nodeID, "external_workspace_reported", defaultString(req.Workspace.Description, "External workspace reported"), req.ExternalTraceID, payload)
 	}
 	h.refreshWorkflowProgress(workflow.ID)
 	h.saveExternalEvent(workflow.ID, &nodeID, "external_output_written", "External node output written back", req.ExternalTraceID, nil)
@@ -490,10 +516,10 @@ func (h *Handler) ExternalReportEvent(c *gin.Context) {
 }
 
 type scopeDeniedInfo struct {
-	RequiredScope  string   `json:"required_scope"`
-	CurrentScopes  []string `json:"current_scopes"`
-	ReadOnly       bool     `json:"read_only"`
-	Reason         string   `json:"reason"`
+	RequiredScope string   `json:"required_scope"`
+	CurrentScopes []string `json:"current_scopes"`
+	ReadOnly      bool     `json:"read_only"`
+	Reason        string   `json:"reason"`
 }
 
 func (h *Handler) externalWorkflow(c *gin.Context, allowReadOnly bool, scope string) (model.Workflow, bool) {
@@ -628,11 +654,11 @@ func normalizeExternalScopes(requested []string, readOnly bool) []string {
 	allowed := map[string]bool{
 		"read_state": true, "read_nodes": true, "request_context": true, "run_node": true, "write_output": true,
 		"write_artifact": true, "lock_contract": true, "trigger_delivery": true, "trigger_self_optimization": true,
-		"trigger_quality_gate": true, "admin": true,
+		"trigger_quality_gate": true, "edit_workflow": true, "admin": true,
 	}
 	defaultScopes := []string{"read_state", "read_nodes", "request_context"}
 	if !readOnly {
-		defaultScopes = append(defaultScopes, "run_node", "write_output", "write_artifact", "trigger_delivery", "trigger_self_optimization", "trigger_quality_gate")
+		defaultScopes = append(defaultScopes, "run_node", "write_output", "write_artifact", "trigger_delivery", "trigger_self_optimization", "trigger_quality_gate", "edit_workflow")
 	}
 	source := requested
 	if len(source) == 0 {
@@ -719,9 +745,70 @@ func validExecutorType(value string) bool {
 	}
 }
 
+func validWorkspaceMode(value string) bool {
+	switch defaultString(value, "none") {
+	case "local_folder", "remote_url", "uploaded_artifact", "none":
+		return true
+	default:
+		return false
+	}
+}
+
+func validDeliveryOpenMode(value string) bool {
+	switch defaultString(value, "none") {
+	case "download", "open_folder", "both", "none":
+		return true
+	default:
+		return false
+	}
+}
+
+func externalWorkflowDisplayUpdates(workflow model.Workflow, req externalNodeOutputRequest) map[string]interface{} {
+	updates := map[string]interface{}{}
+	workspaceMode := strings.TrimSpace(req.Workspace.Mode)
+	workspacePath := strings.TrimSpace(req.Workspace.Path)
+	openMode := strings.TrimSpace(req.Delivery.OpenMode)
+	if openMode != "" {
+		updates["delivery_open_mode"] = openMode
+	}
+	if workspaceMode == "local_folder" && workspacePath != "" {
+		updates["local_workspace_path"] = workspacePath
+		updates["external_workspace_path"] = workspacePath
+		if openMode == "" {
+			updates["delivery_open_mode"] = "open_folder"
+		}
+	}
+	if workspaceMode == "remote_url" && workspacePath != "" {
+		updates["external_workspace_path"] = workspacePath
+	}
+	if req.Delivery.DownloadURL != "" && openMode == "" {
+		updates["delivery_open_mode"] = "download"
+	}
+	if req.Delivery.PackageReady {
+		updates["delivery_status"] = "packaged"
+	}
+	if workflow.ResultPreviewMode == "" {
+		switch {
+		case workflow.DeliveryType == "code_project" || strings.Contains(workflow.DeliveryType, "code"):
+			updates["result_preview_mode"] = "file_tree"
+		case workflow.DeliveryType == "image_result":
+			updates["result_preview_mode"] = "image_gallery"
+		case workflow.DeliveryType == "video_result":
+			updates["result_preview_mode"] = "video_player"
+		}
+	}
+	return updates
+}
+
 func (h *Handler) validateExternalWriteback(workflow model.Workflow, nodeID uint, req externalNodeOutputRequest) error {
 	if !validExecutorType(req.ExecutorType) {
 		return fmt.Errorf("unsupported executor_type: %s", req.ExecutorType)
+	}
+	if !validWorkspaceMode(req.Workspace.Mode) {
+		return fmt.Errorf("unsupported workspace.mode: %s", req.Workspace.Mode)
+	}
+	if !validDeliveryOpenMode(req.Delivery.OpenMode) {
+		return fmt.Errorf("unsupported delivery.open_mode: %s", req.Delivery.OpenMode)
 	}
 	totalArtifactBytes := 0
 	for _, artifact := range req.Artifacts {
@@ -861,11 +948,11 @@ func (h *Handler) ExternalSuggestNextAction(c *gin.Context) {
 	}
 
 	type nodeSuggestion struct {
-		NodeID                 uint   `json:"node_id"`
-		Title                  string `json:"title"`
-		NodeType               string `json:"node_type"`
-		Reason                 string `json:"reason"`
-		RequiredContextLevels  []int  `json:"required_context_levels"`
+		NodeID                uint   `json:"node_id"`
+		Title                 string `json:"title"`
+		NodeType              string `json:"node_type"`
+		Reason                string `json:"reason"`
+		RequiredContextLevels []int  `json:"required_context_levels"`
 	}
 
 	var nextAvailable []nodeSuggestion
@@ -938,15 +1025,15 @@ func (h *Handler) ExternalSuggestNextAction(c *gin.Context) {
 	}
 
 	result := gin.H{
-		"workflow_id":         workflow.ID,
-		"recommended_focus":   recommendedFocus,
-		"summary":             summary,
-		"next_available_nodes": nextAvailable,
-		"failed_nodes":        failedNodes,
-		"blocked_nodes":       blockedNodes,
-		"contract_risks":      contractRisks,
-		"quality_gate_status": qualityGateStatus,
-		"delivery_status":     workflow.DeliveryStatus,
+		"workflow_id":                workflow.ID,
+		"recommended_focus":          recommendedFocus,
+		"summary":                    summary,
+		"next_available_nodes":       nextAvailable,
+		"failed_nodes":               failedNodes,
+		"blocked_nodes":              blockedNodes,
+		"contract_risks":             contractRisks,
+		"quality_gate_status":        qualityGateStatus,
+		"delivery_status":            workflow.DeliveryStatus,
 		"requires_user_confirmation": pendingCtxReqs > 0,
 	}
 	response.OK(c, result)
@@ -1136,11 +1223,11 @@ func (h *Handler) ExternalRollbackNodeOutput(c *gin.Context) {
 	saveNodeOutputSnapshot(h, workflow.ID, nodeID, node, 0, &versionID, req.Reason)
 
 	updates := map[string]interface{}{
-		"output":                    version.Output,
-		"output_summary":            version.OutputSummary,
-		"context_digest":            version.ContextDigest,
-		"output_origin":             "rollback",
-		"contract_check_status":     "not_checked",
+		"output":                     version.Output,
+		"output_summary":             version.OutputSummary,
+		"context_digest":             version.ContextDigest,
+		"output_origin":              "rollback",
+		"contract_check_status":      "not_checked",
 		"contract_check_result_json": "",
 	}
 	h.Service.DB.Model(&node).Updates(updates)

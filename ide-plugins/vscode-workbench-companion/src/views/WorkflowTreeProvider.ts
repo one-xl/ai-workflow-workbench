@@ -116,16 +116,24 @@ export class WorkflowTreeProvider implements vscode.TreeDataProvider<WorkflowTre
   private getNodeItems(): WorkflowTreeItem[] {
     return this.nodes.map((node) => {
       const icon = this.nodeStatusIcon(node.status);
-      const label = `${icon} #${node.id} ${node.title} [${node.status}]`;
+      const dirtyMark = (node as any).input_dirty ? ' ⚠️' : '';
+      const label = `${icon} #${node.id} ${node.title}${dirtyMark} [${node.status}]`;
       const item = new WorkflowTreeItem(label, vscode.TreeItemCollapsibleState.None, 'node', node);
       item.description = `${node.node_type} · ${node.executor_type}`;
-      item.tooltip = [
+      const tooltipLines = [
         `ID: ${node.id}`,
         `类型: ${node.node_type}`,
         `状态: ${node.status}`,
         `执行器: ${node.executor_type}`,
         `契约: ${node.contract_check_status}`,
-      ].join('\n');
+      ];
+      if ((node as any).input_dirty) {
+        tooltipLines.push(`⚠ 输入已变更: ${(node as any).dirty_reason || '需要重新检查'}`);
+      }
+      if ((node as any).blocked_reason) {
+        tooltipLines.push(`🚫 阻塞: ${(node as any).blocked_reason}`);
+      }
+      item.tooltip = tooltipLines.join('\n');
       return item;
     });
   }

@@ -10,8 +10,13 @@ import (
 
 func (h *Handler) ListNodes(c *gin.Context) {
 	id, _ := paramUint(c, "id")
+	showDeleted := c.Query("show_deleted") == "true"
 	var nodes []model.WorkflowNode
-	h.Service.DB.Where("workflow_id = ?", id).Order("order_index asc").Find(&nodes)
+	q := h.Service.DB.Where("workflow_id = ?", id)
+	if !showDeleted {
+		q = q.Where("deleted_at IS NULL")
+	}
+	q.Order("order_index asc").Find(&nodes)
 	response.OK(c, nodes)
 }
 

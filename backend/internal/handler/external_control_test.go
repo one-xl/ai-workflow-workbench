@@ -22,7 +22,7 @@ func TestTruncateString(t *testing.T) {
 	}
 	long := "this is a very long string that should be truncated"
 	result := truncateString(long, 10)
-	if len(result) != 13 { // 10 + "..."
+	if len(result) != 13 {
 		t.Errorf("expected 13 chars, got %d", len(result))
 	}
 	if result != "this is a ..." {
@@ -49,5 +49,59 @@ func TestAllNodesCompletedOrSkipped(t *testing.T) {
 
 	if allNodesCompletedOrSkipped(nil) {
 		t.Error("expected false for empty slice")
+	}
+}
+
+func TestWouldCreateCycle_NoCycle(t *testing.T) {
+	edges := []model.WorkflowEdge{
+		{SourceNodeID: 1, TargetNodeID: 2},
+		{SourceNodeID: 2, TargetNodeID: 3},
+	}
+	if wouldCreateCycle(edges, 3, 4) {
+		t.Error("expected no cycle when adding 3->4")
+	}
+}
+
+func TestWouldCreateCycle_DirectCycle(t *testing.T) {
+	edges := []model.WorkflowEdge{
+		{SourceNodeID: 1, TargetNodeID: 2},
+	}
+	if !wouldCreateCycle(edges, 2, 1) {
+		t.Error("expected cycle when adding 2->1")
+	}
+}
+
+func TestWouldCreateCycle_IndirectCycle(t *testing.T) {
+	edges := []model.WorkflowEdge{
+		{SourceNodeID: 1, TargetNodeID: 2},
+		{SourceNodeID: 2, TargetNodeID: 3},
+	}
+	if !wouldCreateCycle(edges, 3, 1) {
+		t.Error("expected cycle when adding 3->1 (indirect)")
+	}
+}
+
+func TestWouldCreateCycle_EmptyEdges(t *testing.T) {
+	edges := []model.WorkflowEdge{}
+	if wouldCreateCycle(edges, 1, 2) {
+		t.Error("expected no cycle on empty graph")
+	}
+}
+
+func TestWouldCreateCycle_ComplexGraph(t *testing.T) {
+	edges := []model.WorkflowEdge{
+		{SourceNodeID: 1, TargetNodeID: 2},
+		{SourceNodeID: 1, TargetNodeID: 3},
+		{SourceNodeID: 2, TargetNodeID: 4},
+		{SourceNodeID: 3, TargetNodeID: 4},
+	}
+	if wouldCreateCycle(edges, 4, 5) {
+		t.Error("expected no cycle when adding 4->5")
+	}
+	if !wouldCreateCycle(edges, 4, 1) {
+		t.Error("expected cycle when adding 4->1")
+	}
+	if !wouldCreateCycle(edges, 4, 2) {
+		t.Error("expected cycle when adding 4->2")
 	}
 }

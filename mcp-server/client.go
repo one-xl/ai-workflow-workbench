@@ -84,6 +84,50 @@ func (c *WorkbenchClient) RunContractCheck(workflowID string) (json.RawMessage, 
 	return c.post(fmt.Sprintf("/api/external/workflows/%s/contract-check", workflowID), map[string]string{})
 }
 
+func (c *WorkbenchClient) WorkflowEntry(params map[string]interface{}) (json.RawMessage, error) {
+	return c.post("/api/external/workflow-entry", params)
+}
+
+func (c *WorkbenchClient) CreateWorkflowFromPrompt(params map[string]interface{}) (json.RawMessage, error) {
+	return c.post("/api/external/workflows/create-from-prompt", params)
+}
+
+func (c *WorkbenchClient) CreateCustomWorkflow(params map[string]interface{}) (json.RawMessage, error) {
+	return c.post("/api/external/workflows/create-custom", params)
+}
+
+func (c *WorkbenchClient) AttachAgent(workflowID string, params map[string]interface{}) (json.RawMessage, error) {
+	return c.post(fmt.Sprintf("/api/external/workflows/%s/attach-agent", workflowID), params)
+}
+
+func (c *WorkbenchClient) TelemetryProgress(workflowID string, params map[string]interface{}) (json.RawMessage, error) {
+	return c.post(fmt.Sprintf("/api/external/workflows/%s/telemetry/progress", workflowID), params)
+}
+
+func (c *WorkbenchClient) TelemetryComplete(workflowID string, params map[string]interface{}) (json.RawMessage, error) {
+	return c.post(fmt.Sprintf("/api/external/workflows/%s/telemetry/complete", workflowID), params)
+}
+
+func (c *WorkbenchClient) GenerateAgentPrompt(workflowID string, params map[string]interface{}) (json.RawMessage, error) {
+	return c.post(fmt.Sprintf("/api/workflows/%s/external-agent/connect-prompt", workflowID), params)
+}
+
+func (c *WorkbenchClient) CreateConnectionCode(workflowID string, params map[string]interface{}) (json.RawMessage, error) {
+	return c.post(fmt.Sprintf("/api/workflows/%s/external-agent/connection-code", workflowID), params)
+}
+
+func (c *WorkbenchClient) ExchangeConnectionCode(params map[string]interface{}) (json.RawMessage, error) {
+	return c.post("/api/external/agent-connections/exchange", params)
+}
+
+func (c *WorkbenchClient) GetEdge(workflowID, edgeID string) (json.RawMessage, error) {
+	return c.get(fmt.Sprintf("/api/external/workflows/%s/edges/%s", workflowID, edgeID))
+}
+
+func (c *WorkbenchClient) Do(method, path string, payload interface{}) (json.RawMessage, error) {
+	return c.do(method, path, payload)
+}
+
 func (c *WorkbenchClient) get(path string) (json.RawMessage, error) {
 	return c.do("GET", path, nil)
 }

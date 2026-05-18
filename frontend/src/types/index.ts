@@ -24,11 +24,18 @@ export interface Workflow {
   allow_external_self_optimization?: boolean
   delivery_type?: string
   delivery_status?: string
+  display_mode?: 'auto' | 'status_overview' | 'full_canvas' | 'coding' | 'media' | 'document' | 'debug'
+  agent_control_style?: 'telemetry' | 'executor' | 'orchestrator'
+  delivery_open_mode?: 'download' | 'open_folder' | 'both' | 'none'
+  local_workspace_path?: string
+  external_workspace_path?: string
+  result_preview_mode?: 'file_tree' | 'image_gallery' | 'video_player' | 'markdown_preview' | 'mixed'
   external_control_scopes?: string
   external_control_enabled?: boolean
   external_control_expires_at?: string
   external_control_read_only?: boolean
   created_at: string
+  updated_at?: string
 }
 export interface WorkflowNode {
   id: number
@@ -70,9 +77,66 @@ export interface WorkflowNode {
   output_validation_status?: string
   artifact_type?: string
   expected_delivery_type?: string
+  input_dirty?: boolean
+  dirty_reason?: string
+  blocked_reason?: string
+  deleted_at?: string
+  disabled_at?: string
+  delete_reason?: string
   updated_at?: string
 }
-export interface WorkflowEdge { id: number; workflow_id: number; source_node_id: number; target_node_id: number; edge_type: string }
+
+export interface NodeInputSource {
+  edge_id: number
+  source_node_id: number
+  source_title: string
+  source_status: string
+  edge_type: string
+  required: boolean
+  edge_status: string
+  data_mapping_json?: string
+}
+
+export interface NodeInputSnapshot {
+  id: number
+  workflow_id: number
+  node_id: number
+  source_node_id: number
+  edge_id: number
+  input_type: string
+  input_key: string
+  input_summary: string
+  created_at: string
+}
+
+export interface NodeInputsResponse {
+  node_id: number
+  input_dirty: boolean
+  dirty_reason: string
+  blocked_reason: string
+  incoming_edges: NodeInputSource[]
+  snapshots: NodeInputSnapshot[]
+}
+
+export interface DeleteNodeResponse {
+  deleted_node_id: number
+  affected_downstream_nodes: { node_id: number; title: string; effect: string }[]
+  removed_edges: number[]
+  warnings: string[]
+}
+export interface WorkflowEdge {
+  id: number
+  workflow_id: number
+  source_node_id: number
+  target_node_id: number
+  edge_type: string
+  data_mapping_json?: string
+  required: boolean
+  condition_json?: string
+  status: string
+  created_at: string
+  updated_at?: string
+}
 export interface WorkflowDetail { workflow: Workflow; nodes: WorkflowNode[]; edges: WorkflowEdge[] }
 export interface ModelProvider { id: number; name: string; provider_type: string; base_url: string; default_model: string; endpoint_path: string; is_active: boolean }
 export interface ExecutionLog {
@@ -109,7 +173,10 @@ export interface ExternalEvent {
   external_trace_id?: string
   external_source?: string
   external_name?: string
+  executor_type?: string
+  severity?: string
   payload_json?: string
+  agent_name?: string
   created_at: string
 }
 

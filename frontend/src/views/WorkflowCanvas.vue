@@ -7,16 +7,18 @@
       :failed-count="failedNodes.length"
       :model-plunger-status="modelPlungerStatus"
       :sse-connected="sseConnected"
+      :current-view-mode="activeDisplayMode"
       @action="handleWorkflowAction"
       @open-panel="openPanel"
+      @open-agent-dialog="showAgentConnectDialog = true"
+      @view-switch="changeDisplayMode"
     />
 
-    <section class="external-control-strip">
+    <section v-if="detail.workflow.external_control_enabled || detail.workflow.orchestrator_mode === 'external'" class="external-control-strip">
       <div class="strip-info">
         <strong>{{ controlModeLabel }}</strong>
         <span v-if="externalToolLabel" class="external-muted">Agent: {{ externalToolLabel }}</span>
         <span v-if="detail.workflow.external_orchestrator_source && detail.workflow.external_orchestrator_source !== 'unknown'" class="external-muted">Source: {{ detail.workflow.external_orchestrator_source }}</span>
-        <span v-if="detail.workflow.orchestrator_mode === 'external'" class="external-muted">Mode: external</span>
         <span v-if="detail.workflow.external_trace_id" class="external-muted">Trace: {{ detail.workflow.external_trace_id }}</span>
         <span v-if="!externalToolLabel && detail.workflow.orchestrator_mode === 'external'" class="external-muted external-unspecified">External Agent not specified</span>
       </div>
@@ -30,11 +32,7 @@
         <el-tag v-if="detail.workflow.external_control_expires_at" size="small" type="info">
           Expires: {{ formatExpiry(detail.workflow.external_control_expires_at) }}
         </el-tag>
-        <el-tag v-if="sseConnected" size="small" type="success">SSE connected</el-tag>
-        <el-tag v-else size="small" type="info">SSE disconnected</el-tag>
-        <el-button size="small" @click="openPanel('externalEvents')">External events</el-button>
-        <el-button size="small" type="primary" @click="showExternalControlDialog = true">Generate token</el-button>
-        <el-button size="small" type="danger" :disabled="!detail.workflow.external_control_enabled" @click="revokeExternalControl">Revoke</el-button>
+        <el-button size="small" type="primary" @click="showAgentConnectDialog = true">外部 Agent 接入</el-button>
       </div>
     </section>
 
@@ -129,14 +127,73 @@
       </template>
     </el-alert>
 
+    <section class="display-mode-bar">
+      <div>
+        <strong>视图</strong>
+        <span class="display-mode-current">{{ activeDisplayModeLabel }}</span>
+      </div>
+      <el-radio-group v-model="displayModeSelection" size="small" @change="changeDisplayMode">
+        <el-radio-button value="status_overview">状态概览</el-radio-button>
+        <el-radio-button value="debug">完整画布</el-radio-button>
+        <el-radio-button value="debug_detail">调试详情</el-radio-button>
+      </el-radio-group>
+    </section>
+
     <NextStepSuggestion
+      v-if="showDebugCanvas"
       class="canvas-suggestion"
       :suggestion="suggestion"
       @run-action="runSuggestionAction"
       @refresh="loadSuggestion"
     />
 
-    <div class="canvas-workspace">
+    <StatusOverviewView
+      v-if="activeDisplayMode === 'status_overview'"
+      :workflow="detail.workflow"
+      :nodes="detail.nodes"
+      :external-events="externalEvents"
+      :artifacts="deliveryArtifacts"
+      :display-summary="displaySummary"
+      :sse-connected="sseConnected"
+      :plunger-ok="modelPlungerStatus.ok"
+      @open-debug="changeDisplayMode('debug')"
+      @open-full-canvas="changeDisplayMode('debug')"
+      @refresh="refreshDisplayData"
+      @refresh-delivery="loadDelivery"
+      @run-quality-gate="runQualityGateFromMode"
+      @open-model-plunger="openModelPlunger"
+    />
+
+    <CodingModeView
+      v-if="activeDisplayMode === 'coding'"
+      :workflow="detail.workflow"
+      :nodes="detail.nodes"
+      :external-events="externalEvents"
+      :artifacts="deliveryArtifacts"
+      :display-summary="displaySummary"
+      :artifact-tree="artifactTree"
+      :sse-connected="sseConnected"
+      @open-debug="changeDisplayMode('debug')"
+      @refresh="refreshDisplayData"
+      @refresh-delivery="loadDelivery"
+      @run-quality-gate="runQualityGateFromMode"
+      @export="handleExport"
+    />
+
+    <MediaModeView
+      v-else-if="activeDisplayMode === 'media'"
+      :workflow="detail.workflow"
+      :external-events="externalEvents"
+      :artifacts="deliveryArtifacts"
+      :display-summary="displaySummary"
+      :media-preview="mediaPreview"
+      :sse-connected="sseConnected"
+      @open-debug="changeDisplayMode('debug')"
+      @refresh="refreshDisplayData"
+      @regenerate="openPanel('delivery')"
+    />
+
+    <div v-if="showDebugCanvas" class="canvas-workspace">
       <div class="flow-wrap">
         <!-- Canvas Progress Overlay -->
         <div class="canvas-progress-overlay">
@@ -168,7 +225,11 @@
           @node-drag-stop="onDragStop"
         >
           <template #node-workbench="props">
-            <div class="node-card" :class="`status-${props.data.status}`">
+            <div
+              class="node-card"
+              :class="`status-${props.data.status}`"
+              @contextmenu.prevent="openNodeContextMenu($event, props.data.nodeId)"
+            >
               <div class="status-indicator"></div>
               <div class="node-content">
                 <div class="node-title-row">
@@ -190,6 +251,7 @@
                       契约: {{ props.data.contractStatus }}
                     </el-tag>
                   </el-tooltip>
+                  <el-tag v-if="props.data.inputDirty" size="small" type="warning">输入已变更</el-tag>
                   <span>{{ props.data.childCount ? `${props.data.childCount} 子节点` : props.data.status }}</span>
                 </div>
               </div>
@@ -214,6 +276,8 @@
         :delivery-artifacts="deliveryArtifacts"
         :delivery-type="deliveryType"
         :delivery-status="deliveryStatus"
+        :node-inputs="nodeInputs"
+        :view-mode="activeDisplayMode"
         @tab-change="loadPanelData"
         @update-node="updateSelectedDraft"
         @save-node="saveNode"
@@ -229,6 +293,7 @@
         @resume-orchestrator="resumeAfterContextApproved"
         @refresh-delivery="loadDelivery"
         @refresh-quality-gate="loadQualityGate"
+        @delete-node="openDeleteNode"
       >
         <template #diagnostics>
           <NextStepSuggestion :suggestion="suggestion" @run-action="runSuggestionAction" @refresh="loadSuggestion" />
@@ -244,9 +309,9 @@
       </WorkflowRightPanel>
     </div>
 
-    <CommandPalette :commands="commands" @run="handleWorkflowAction" />
+    <CommandPalette v-if="showDebugCanvas" :commands="commands" @run="handleWorkflowAction" />
 
-    <el-dialog v-model="showManualRequest" title="手动请求上下文" width="500px">
+    <el-dialog v-if="showDebugCanvas" v-model="showManualRequest" title="手动请求上下文" width="500px">
       <el-form :model="manualReq" label-width="100px">
         <el-form-item label="请求类型">
           <el-select v-model="manualReq.request_type" style="width: 100%">
@@ -275,8 +340,40 @@
       </template>
     </el-dialog>
 
+    <el-dialog v-model="showDeleteNodeDialog" title="删除节点" width="520px" :close-on-click-modal="false">
+      <div v-if="deleteNodeImpact">
+        <el-alert type="warning" show-icon :closable="false" style="margin-bottom: 16px">
+          <template #title>
+            确认删除节点「{{ deleteNodeImpact.title }}」？
+          </template>
+          <template #default>
+            <p v-if="deleteNodeImpact.downstreamCount > 0">
+              该节点有 <strong>{{ deleteNodeImpact.downstreamCount }}</strong> 个下游连线，删除后下游节点将标记为需要重新检查。
+            </p>
+            <p v-else>该节点没有下游依赖，可以安全删除。</p>
+          </template>
+        </el-alert>
+        <el-form label-width="100px">
+          <el-form-item label="删除模式">
+            <el-radio-group v-model="deleteNodeForm.delete_mode">
+              <el-radio value="delete_and_mark_downstream_dirty">删除并标记下游脏</el-radio>
+              <el-radio value="delete_node_and_edges">删除节点和所有连线</el-radio>
+              <el-radio value="disable_node">仅禁用节点</el-radio>
+            </el-radio-group>
+          </el-form-item>
+          <el-form-item label="删除原因">
+            <el-input v-model="deleteNodeForm.reason" type="textarea" placeholder="可选：说明为什么删除该节点" />
+          </el-form-item>
+        </el-form>
+      </div>
+      <template #footer>
+        <el-button @click="showDeleteNodeDialog = false">取消</el-button>
+        <el-button type="danger" @click="confirmDeleteNode">确认删除</el-button>
+      </template>
+    </el-dialog>
+
     <div
-      v-if="orchestratorVisible"
+      v-if="showDebugCanvas && orchestratorVisible"
       class="orchestrator-panel"
       :class="{ collapsed: orchestratorCollapsed }"
       :style="{ left: `${orchestratorPosition.x}px`, top: `${orchestratorPosition.y}px` }"
@@ -308,7 +405,7 @@
       </div>
     </div>
     <el-button
-      v-else
+      v-else-if="showDebugCanvas"
       class="orchestrator-restore"
       type="primary"
       size="small"
@@ -316,6 +413,25 @@
     >
       显示总控状态
     </el-button>
+
+    <AgentConnectDialog v-model="showAgentConnectDialog" :workflow-id="workflowId" @refresh="load" />
+
+    <!-- Node Context Menu -->
+    <teleport to="body">
+      <div
+        v-if="nodeContextMenu.visible"
+        class="node-context-menu"
+        :style="{ left: nodeContextMenu.x + 'px', top: nodeContextMenu.y + 'px' }"
+        @click="nodeContextMenu.visible = false"
+      >
+        <div class="ctx-item" @click="onNodeCtxAction('detail')">查看详情</div>
+        <div class="ctx-item" @click="onNodeCtxAction('run')">运行节点</div>
+        <div class="ctx-item" @click="onNodeCtxAction('decompose')">拆分节点</div>
+        <div class="ctx-item" @click="onNodeCtxAction('inputs')">查看输入来源</div>
+        <div class="ctx-separator"></div>
+        <div class="ctx-item ctx-danger" @click="onNodeCtxAction('delete')">删除节点</div>
+      </div>
+    </teleport>
   </div>
 </template>
 
@@ -329,7 +445,11 @@ import { api } from '../api/workbench'
 import type { ExecutionLog, ExternalEvent, Workflow, WorkflowDetail, WorkflowNode, WorkflowSuggestion } from '../types'
 import WorkflowActionBar from '../components/workflow/WorkflowActionBar.vue'
 import WorkflowRightPanel from '../components/workflow/WorkflowRightPanel.vue'
+import CodingModeView from '../components/workflow/CodingModeView.vue'
+import MediaModeView from '../components/workflow/MediaModeView.vue'
+import StatusOverviewView from '../components/workflow/StatusOverviewView.vue'
 import NextStepSuggestion from '../components/workflow/NextStepSuggestion.vue'
+import AgentConnectDialog from '../components/workflow/AgentConnectDialog.vue'
 import CommandPalette from '../components/common/CommandPalette.vue'
 import { useWorkflowActions } from '../composables/useWorkflowActions'
 
@@ -365,6 +485,7 @@ const orchestratorCollapsed = ref(true)
 const orchestratorVisible = ref(true)
 const orchestratorPosition = ref({ x: Math.max(window.innerWidth - 400, 24), y: Math.max(window.innerHeight - 360, 80) })
 const nodeDisclosures = ref<any[]>([])
+const nodeInputs = ref<any>(null)
 const contexts = ref<any[]>([])
 const contracts = ref<any[]>([])
 const logs = ref<ExecutionLog[]>([])
@@ -374,12 +495,18 @@ const externalEvents = ref<ExternalEvent[]>([])
 const deliveryArtifacts = ref<any[]>([])
 const deliveryType = ref('')
 const deliveryStatus = ref('not_started')
+const displaySummary = ref<any>(null)
+const artifactTree = ref<any>(null)
+const mediaPreview = ref<any>(null)
+const displayModeSelection = ref('debug')
 const lastExternalToken = ref('')
 const lastExternalApiBase = ref('')
 const lastExternalReadOnly = ref(false)
 const lastExternalExpiresAt = ref('')
 const lastExternalScopes = ref<string[]>([])
 const showExternalControlDialog = ref(false)
+const showAgentConnectDialog = ref(false)
+const nodeContextMenu = ref({ visible: false, x: 0, y: 0, nodeId: 0 })
 const scopePreset = ref('orchestrator')
 const allScopes = ['read_state', 'read_nodes', 'request_context', 'run_node', 'write_output', 'write_artifact', 'lock_contract', 'trigger_delivery', 'trigger_self_optimization', 'trigger_quality_gate', 'admin']
 const readOnlyScopes = ['read_state', 'read_nodes', 'request_context', 'admin']
@@ -425,6 +552,44 @@ const externalToolLabel = computed(() => {
   return name || (source && source !== 'unknown' ? source : '')
 })
 
+const hasAny = (text: string, needles: string[]) => needles.some(item => text.includes(item))
+
+const activeDisplayMode = computed(() => {
+  const queryView = route.query.view as string
+  if (queryView && ['status_overview', 'full_canvas', 'coding', 'media', 'document', 'debug', 'debug_detail'].includes(queryView)) {
+    if (queryView === 'full_canvas') return 'debug'
+    return queryView
+  }
+  const configured = displayModeSelection.value || detail.value?.workflow.display_mode || 'debug'
+  if (configured === 'auto') {
+    const workflow = detail.value?.workflow
+    if (workflow?.agent_control_style === 'telemetry' && workflow?.control_mode === 'web_external_controlled') {
+      return 'status_overview'
+    }
+    return 'debug'
+  }
+  if (configured === 'full_canvas') return 'debug'
+  if (configured === 'status_overview') return 'status_overview'
+  if (configured === 'debug_detail') return 'debug_detail'
+  // Coding/media/document map to their internal views via status_overview sub-content
+  if (configured === 'coding') return 'coding'
+  if (configured === 'media') return 'media'
+  return configured
+})
+
+const showDebugCanvas = computed(() => ['debug', 'debug_detail', 'document'].includes(activeDisplayMode.value))
+
+const activeDisplayModeLabel = computed(() => {
+  const labels: Record<string, string> = {
+    status_overview: '\u72b6\u6001\u6982\u89c8',
+    coding: '\u5b8c\u6574\u753b\u5e03',
+    media: '\u5b8c\u6574\u753b\u5e03',
+    document: '\u5b8c\u6574\u753b\u5e03',
+    debug: '\u5b8c\u6574\u753b\u5e03',
+    debug_detail: '\u8c03\u8bd5\u8be6\u60c5',
+  }
+  return labels[activeDisplayMode.value] || activeDisplayMode.value
+})
 const agentStateStatusLabel = computed(() => {
   const map: Record<string, string> = {
     idle: '空闲',
@@ -534,24 +699,33 @@ const flowNodes = computed<Node[]>(() => (detail.value?.nodes || [])
         hasChildren: childCount > 0,
         expanded: expandedNodeIds.value.has(node.id),
         contractStatus: node.contract_check_status,
-        contractResult: node.contract_check_result_json
+        contractResult: node.contract_check_result_json,
+        inputDirty: node.input_dirty,
       }
     }
   }))
 
 const flowEdges = computed<Edge[]>(() => (detail.value?.edges || [])
   .filter(edge => visibleNodeIds.value.has(edge.source_node_id) && visibleNodeIds.value.has(edge.target_node_id))
-  .map(edge => ({
-    id: String(edge.id),
-    source: String(edge.source_node_id),
-    target: String(edge.target_node_id),
-    animated: edge.edge_type === 'dependency'
-  })))
+  .map(edge => {
+    const style = edgeTypeStyle(edge.edge_type || 'data_dependency', edge.status)
+    return {
+      id: String(edge.id),
+      source: String(edge.source_node_id),
+      target: String(edge.target_node_id),
+      animated: edge.status !== 'disabled' && edge.edge_type !== 'control_dependency',
+      style: style.line,
+      label: edgeTypeLabel(edge.edge_type || 'data_dependency'),
+      labelStyle: style.label,
+      labelBgStyle: style.labelBg,
+    }
+  }))
 
 async function load() {
   loading.value = true
   try {
     detail.value = await api.workflow(workflowId)
+    displayModeSelection.value = detail.value.workflow.display_mode || 'auto'
     syncSelected()
     await loadSuggestion()
   } finally {
@@ -564,6 +738,97 @@ function onNodeClick(e: NodeMouseEvent) {
   activePanel.value = 'node'
   fetchNodeDisclosureInfo()
   loadSuggestion()
+}
+
+function edgeTypeStyle(edgeType: string, status?: string) {
+  if (status === 'disabled' || status === 'broken') {
+    return { line: { stroke: '#ef4444', strokeDasharray: '5,5', strokeWidth: 1.5 }, label: { fontSize: '10px', fill: '#ef4444' }, labelBg: { fill: '#fef2f2', stroke: '#fecaca' } }
+  }
+  switch (edgeType) {
+    case 'artifact_dependency':
+      return { line: { stroke: '#8b5cf6', strokeWidth: 3 }, label: { fontSize: '10px', fill: '#8b5cf6' }, labelBg: { fill: '#f5f3ff', stroke: '#ddd6fe' } }
+    case 'contract_dependency':
+      return { line: { stroke: '#3b82f6', strokeWidth: 2 }, label: { fontSize: '10px', fill: '#3b82f6' }, labelBg: { fill: '#eff6ff', stroke: '#bfdbfe' } }
+    case 'context_dependency':
+      return { line: { stroke: '#f59e0b', strokeDasharray: '8,4', strokeWidth: 1.5 }, label: { fontSize: '10px', fill: '#f59e0b' }, labelBg: { fill: '#fffbeb', stroke: '#fde68a' } }
+    case 'quality_dependency':
+      return { line: { stroke: '#22c55e', strokeWidth: 2 }, label: { fontSize: '10px', fill: '#22c55e' }, labelBg: { fill: '#f0fdf4', stroke: '#bbf7d0' } }
+    case 'control_dependency':
+      return { line: { stroke: '#94a3b8', strokeDasharray: '3,3', strokeWidth: 1 }, label: { fontSize: '10px', fill: '#94a3b8' }, labelBg: { fill: '#f8fafc', stroke: '#e2e8f0' } }
+    default: // data_dependency
+      return { line: { stroke: '#6366f1', strokeWidth: 2 }, label: { fontSize: '10px', fill: '#6366f1' }, labelBg: { fill: '#eef2ff', stroke: '#c7d2fe' } }
+  }
+}
+
+function edgeTypeLabel(edgeType: string): string {
+  const map: Record<string, string> = {
+    data_dependency: '数据',
+    artifact_dependency: '产物',
+    contract_dependency: '契约',
+    context_dependency: '上下文',
+    quality_dependency: '质量',
+    control_dependency: '控制',
+    dependency: '依赖',
+  }
+  return map[edgeType] || edgeType
+}
+
+const showDeleteNodeDialog = ref(false)
+const deleteNodeForm = ref({ delete_mode: 'delete_and_mark_downstream_dirty', reason: '' })
+const deleteNodeImpact = ref<{ nodeId: number; title: string; downstreamCount: number } | null>(null)
+
+function openDeleteNode() {
+  if (!selected.value) return
+  const downstreamEdges = (detail.value?.edges || []).filter(e => e.source_node_id === selected.value!.id)
+  deleteNodeImpact.value = {
+    nodeId: selected.value.id,
+    title: selected.value.title,
+    downstreamCount: downstreamEdges.length,
+  }
+  deleteNodeForm.value = { delete_mode: 'delete_and_mark_downstream_dirty', reason: '' }
+  showDeleteNodeDialog.value = true
+}
+
+function selectAndDelete(nodeId: number) {
+  selected.value = detail.value?.nodes.find(n => n.id === nodeId)
+  openDeleteNode()
+}
+
+function openNodeContextMenu(event: MouseEvent, nodeId: number) {
+  selected.value = detail.value?.nodes.find(n => n.id === nodeId)
+  nodeContextMenu.value = { visible: true, x: event.clientX, y: event.clientY, nodeId }
+  const closeMenu = () => {
+    nodeContextMenu.value.visible = false
+    document.removeEventListener('click', closeMenu)
+  }
+  setTimeout(() => document.addEventListener('click', closeMenu), 0)
+}
+
+function onNodeCtxAction(action: string) {
+  nodeContextMenu.value.visible = false
+  const nodeId = nodeContextMenu.value.nodeId
+  selected.value = detail.value?.nodes.find(n => n.id === nodeId)
+  if (action === 'detail') {
+    activePanel.value = 'node'
+    fetchNodeDisclosureInfo()
+  }
+  if (action === 'run') runNode()
+  if (action === 'decompose') decompose()
+  if (action === 'inputs') openPanel('nodeInputs')
+  if (action === 'delete') openDeleteNode()
+}
+
+async function confirmDeleteNode() {
+  if (!selected.value) return
+  try {
+    const result = await api.deleteNode(workflowId, selected.value.id, deleteNodeForm.value)
+    showDeleteNodeDialog.value = false
+    ElMessage.success(`节点已删除${result.affected_downstream_nodes?.length ? `，${result.affected_downstream_nodes.length} 个下游节点已标记` : ''}`)
+    selected.value = undefined
+    await load()
+  } catch (err: any) {
+    ElMessage.error('删除失败: ' + (err.response?.data?.error || err.response?.data?.message || err.message))
+  }
 }
 
 async function fetchNodeDisclosureInfo() {
@@ -745,6 +1010,7 @@ function connectEvents() {
   eventSource.addEventListener('node', event => applyNode(JSON.parse(event.data)))
   eventSource.addEventListener('external_event', event => {
     externalEvents.value = [JSON.parse(event.data), ...externalEvents.value].slice(0, 100)
+    loadDisplayData()
   })
 }
 
@@ -754,6 +1020,7 @@ function applySnapshot(snapshot: ProgressSnapshot) {
   detail.value.nodes = snapshot.nodes
   syncSelected()
   debouncedRefreshPanel()
+  loadDisplayData()
 }
 
 function applyNode(node: WorkflowNode) {
@@ -762,6 +1029,7 @@ function applyNode(node: WorkflowNode) {
   if (index >= 0) detail.value.nodes[index] = node
   if (selected.value?.id === node.id) selected.value = { ...node }
   debouncedRefreshPanel()
+  loadDisplayData()
 }
 
 const debouncedRefreshPanel = debounce(async () => {
@@ -853,6 +1121,7 @@ async function loadPanelData(tab = activePanel.value) {
     if (tab === 'externalEvents') externalEvents.value = await api.externalEvents(workflowId)
     if (tab === 'delivery') await loadDelivery()
     if (tab === 'qualityGate') await loadQualityGate()
+    if (tab === 'nodeInputs' && selected.value) nodeInputs.value = await api.listNodeInputs(workflowId, selected.value.id)
   } catch (e: any) {
     await ElMessageBox.alert(e.response?.data?.message || e.response?.data?.error || '面板数据加载失败', '警告', { type: 'warning' })
   }
@@ -866,6 +1135,7 @@ async function loadEmbeddedData() {
     loadPanelData('contextRequests'),
     loadPanelData('externalEvents'),
     loadPanelData('delivery'),
+    loadDisplayData(),
     fetchOrchestratorData(),
     checkModelPlunger()
   ])
@@ -891,6 +1161,45 @@ async function loadDelivery() {
     deliveryStatus.value = info.delivery_status || 'not_started'
   } catch {
     deliveryArtifacts.value = []
+  }
+}
+
+async function loadDisplayData() {
+  const tasks = [
+    api.displaySummary(workflowId).then(res => { displaySummary.value = res }),
+    api.artifactTree(workflowId).then(res => { artifactTree.value = res }),
+    api.mediaPreview(workflowId).then(res => { mediaPreview.value = res }),
+  ]
+  await Promise.allSettled(tasks)
+}
+
+async function refreshDisplayData() {
+  await Promise.allSettled([
+    load(),
+    loadPanelData('externalEvents'),
+    loadDelivery(),
+    loadDisplayData(),
+  ])
+}
+
+async function changeDisplayMode(value: string | number | boolean | undefined) {
+  const mode = String(value || 'auto')
+  displayModeSelection.value = mode
+  try {
+    await api.setDisplayMode(workflowId, { display_mode: mode })
+    await refreshDisplayData()
+  } catch (e: any) {
+    ElMessage.error(e.response?.data?.message || e.response?.data?.error || '展示模式切换失败')
+  }
+}
+
+async function runQualityGateFromMode() {
+  try {
+    await api.runQualityGate(workflowId)
+    ElMessage.success('Quality Gate 已完成')
+    await refreshDisplayData()
+  } catch (e: any) {
+    ElMessage.error(e.response?.data?.message || e.response?.data?.error || 'Quality Gate 执行失败')
   }
 }
 
@@ -1134,6 +1443,38 @@ onUnmounted(() => eventSource?.close())
 </script>
 
 <style scoped>
+.node-context-menu {
+  position: fixed;
+  background: #fff;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  box-shadow: 0 4px 12px rgba(0,0,0,0.1);
+  padding: 4px 0;
+  min-width: 140px;
+  z-index: 9999;
+  font-size: 13px;
+  color: #334155;
+}
+.ctx-item {
+  padding: 8px 16px;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+.ctx-item:hover {
+  background: #f1f5f9;
+}
+.ctx-danger {
+  color: #ef4444;
+}
+.ctx-danger:hover {
+  background: #fef2f2;
+}
+.ctx-separator {
+  height: 1px;
+  background: #e2e8f0;
+  margin: 4px 0;
+}
+
 .canvas-page {
   height: calc(100vh - 40px);
   display: flex;
@@ -1216,6 +1557,35 @@ onUnmounted(() => eventSource?.close())
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+}
+
+.display-mode-bar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid #bfdbfe;
+  border-radius: 8px;
+  background: #eff6ff;
+  color: #1e3a8a;
+  box-shadow: 0 8px 18px rgba(37, 99, 235, 0.08);
+}
+
+.display-mode-bar > div {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.display-mode-current {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #2563eb;
+  color: #fff;
+  font-size: 12px;
 }
 
 .token-line {
@@ -1321,8 +1691,31 @@ onUnmounted(() => eventSource?.close())
 .node-meta {
   display: flex;
   justify-content: space-between;
+  align-items: center;
   color: #94a3b8;
   font-size: 11px;
+}
+
+.node-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 4px;
+}
+
+.node-action-btn {
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  font-size: 14px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  color: #94a3b8;
+  transition: all 0.15s;
+}
+
+.node-action-btn.delete:hover {
+  background: #fef2f2;
+  color: #ef4444;
 }
 
 .status-running .status-indicator {

@@ -82,6 +82,38 @@
         "command": "workbenchCompanion.configure",
         "title": "AI Workbench: Configure Connection",
         "icon": "$(settings-gear)"
+      },
+      {
+        "command": "aiWorkflowWorkbench.createFromPrompt",
+        "title": "AI Workbench: Create Workflow from Prompt"
+      },
+      {
+        "command": "aiWorkflowWorkbench.reportProgress",
+        "title": "AI Workbench: Report Progress"
+      },
+      {
+        "command": "aiWorkflowWorkbench.completeNode",
+        "title": "AI Workbench: Complete Node"
+      },
+      {
+        "command": "aiWorkflowWorkbench.openStatusOverview",
+        "title": "AI Workbench: Open Status Overview"
+      },
+      {
+        "command": "aiWorkflowWorkbench.openFullCanvas",
+        "title": "AI Workbench: Open Full Canvas"
+      },
+      {
+        "command": "aiWorkflowWorkbench.generateAgentPrompt",
+        "title": "AI Workbench: Generate Agent Prompt"
+      },
+      {
+        "command": "aiWorkflowWorkbench.createConnectionCode",
+        "title": "AI Workbench: Create Connection Code"
+      },
+      {
+        "command": "aiWorkflowWorkbench.exchangeConnectionCode",
+        "title": "AI Workbench: Exchange Connection Code"
       }
     ],
     "configuration": {

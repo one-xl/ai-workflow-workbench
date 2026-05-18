@@ -13,8 +13,8 @@ import (
 
 func TestToolDefinitions_Count(t *testing.T) {
 	tools := toolDefinitions()
-	if len(tools) != 15 {
-		t.Errorf("expected 15 tools, got %d", len(tools))
+	if len(tools) != 29 {
+		t.Errorf("expected 29 tools, got %d", len(tools))
 	}
 }
 
@@ -75,14 +75,14 @@ func TestMCPServer_ToolsList(t *testing.T) {
 	raw, _ := json.Marshal(resp.Result)
 	var result ListToolsResult
 	json.Unmarshal(raw, &result)
-	if len(result.Tools) != 15 {
-		t.Errorf("expected 15 tools, got %d", len(result.Tools))
+	if len(result.Tools) != 29 {
+		t.Errorf("expected 29 tools, got %d", len(result.Tools))
 	}
 	names := make(map[string]bool)
 	for _, tool := range result.Tools {
 		names[tool.Name] = true
 	}
-	for _, expected := range []string{"get_workflow_state", "list_workflow_nodes", "request_context", "write_node_output", "report_external_event", "package_delivery", "suggest_next_action", "get_node_detail", "run_quality_gate", "get_quality_gate", "list_quality_gate_issues", "rollback_node_output", "rollback_artifact", "get_delivery_artifacts", "run_contract_check"} {
+	for _, expected := range []string{"get_workflow_state", "list_workflow_nodes", "request_context", "write_node_output", "report_external_event", "package_delivery", "suggest_next_action", "get_node_detail", "run_quality_gate", "get_quality_gate", "list_quality_gate_issues", "rollback_node_output", "rollback_artifact", "get_delivery_artifacts", "run_contract_check", "workflow_entry", "create_workflow_from_prompt", "create_custom_workflow", "report_progress", "complete_node", "generate_agent_prompt", "create_connection_code", "exchange_connection_code"} {
 		if !names[expected] {
 			t.Errorf("missing expected tool: %s", expected)
 		}

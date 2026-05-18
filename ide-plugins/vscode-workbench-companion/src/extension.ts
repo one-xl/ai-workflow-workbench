@@ -124,6 +124,43 @@ export function activate(context: vscode.ExtensionContext) {
       }
     }),
 
+    vscode.commands.registerCommand('aiWorkflowWorkbench.createFromPrompt', async () => {
+      vscode.window.showInformationMessage('AI Workbench: Create Workflow from Prompt — not yet implemented');
+    }),
+
+    vscode.commands.registerCommand('aiWorkflowWorkbench.reportProgress', async () => {
+      vscode.window.showInformationMessage('AI Workbench: Report Progress — not yet implemented');
+    }),
+
+    vscode.commands.registerCommand('aiWorkflowWorkbench.completeNode', async () => {
+      vscode.window.showInformationMessage('AI Workbench: Complete Node — not yet implemented');
+    }),
+
+    vscode.commands.registerCommand('aiWorkflowWorkbench.openStatusOverview', async () => {
+      vscode.window.showInformationMessage('AI Workbench: Open Status Overview — not yet implemented');
+    }),
+
+    vscode.commands.registerCommand('aiWorkflowWorkbench.openFullCanvas', async () => {
+      vscode.window.showInformationMessage('AI Workbench: Open Full Canvas — not yet implemented');
+    }),
+
+    vscode.commands.registerCommand('aiWorkflowWorkbench.generateAgentPrompt', async () => {
+      vscode.window.showInformationMessage('Generate Agent Prompt - use Web UI');
+    }),
+
+    vscode.commands.registerCommand('aiWorkflowWorkbench.createConnectionCode', async () => {
+      vscode.window.showInformationMessage('Create Connection Code - use Web UI');
+    }),
+
+    vscode.commands.registerCommand('aiWorkflowWorkbench.exchangeConnectionCode', async () => {
+      const code = await vscode.window.showInputBox({
+        prompt: 'Enter connection code',
+        placeHolder: 'e.g. ABC123',
+      });
+      if (!code) { return; }
+      vscode.window.showInformationMessage(`Exchange Connection Code: ${code} — use Web UI`);
+    }),
+
     vscode.commands.registerCommand('workbenchCompanion.configure', async () => {
       const baseUrl = await vscode.window.showInputBox({
         prompt: 'Workbench Base URL',
